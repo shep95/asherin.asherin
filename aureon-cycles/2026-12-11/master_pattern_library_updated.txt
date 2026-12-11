@@ -1,0 +1,90 @@
+════════════════════════════════════════════════════════════════════════════
+MASTER PATTERN LIBRARY (cumulative) — asherin synthesis tree
+last rebuilt: 2026-12-11
+rule: this library only grows. Entries are never deleted, only marked
+      [OBSOLETE: superseded by <id>] with provenance preserved.
+════════════════════════════════════════════════════════════════════════════
+
+PROVENANCE: This is the initial library baseline. No prior aureon library
+files were present in this environment's checkout or project context at build
+time, so generation numbering starts here. If earlier library files exist in
+Google Drive, this baseline should be MERGED under (not replace) them on the
+next cycle, and generation IDs re-based accordingly.
+
+────────────────────────────────────────────────────────────────────────────
+PRIMITIVE INVENTORY (tags referenced by patterns)
+────────────────────────────────────────────────────────────────────────────
+  access-type:        rce, privesc, auth-bypass, info-disclosure, dos, xss,
+                      injection, prototype-pollution
+  entry-vector:       data-file, fetched-web, cdn-asset, transitive-dep,
+                      headless-fetch, user-paste
+  persistence:        service-worker, indexeddb-record, cached-chunk
+  exfil-channel:      out-of-band-http(connect-src), markdown-image-beacon
+  target-layer:       browser-origin, llm-inference, human(researcher)
+  complexity-class:   solo, automated, ai-assisted
+  verified-cve:       P-XLSX-PP, P-DOMP, P-RR, P-BUILD (see threat_digest
+                      2026-12-11 for definitions)
+
+────────────────────────────────────────────────────────────────────────────
+GENERATION 1 (2-primitive base combinations)
+────────────────────────────────────────────────────────────────────────────
+  GEN-1-01  Poisoned-Workbook Parser Prototype Pollution
+            parents: [P-XLSX-PP, data-file, browser-origin]
+            conf 0.75 · emerging · domains: supply-chain, data, web
+            → full spec: new_patterns_2026-12-11.txt
+  GEN-1-02  Indirect Prompt Injection via Fetched Source → Markdown Sink
+            parents: [AI-indirect-injection, fetched-web, oob-http]
+            conf 0.45 · theoretical · domains: ai, web, data
+  GEN-1-03  CDN Supply-Chain Widened by Permissive Egress
+            parents: [cdn-asset, connect-src-wide, decrypted-key]
+            conf 0.40 · theoretical · domains: supply-chain, web, crypto
+
+────────────────────────────────────────────────────────────────────────────
+GENERATION 2 (combinations of gen-1 / cross-domain)
+────────────────────────────────────────────────────────────────────────────
+  GEN-2-01  Workbook-Pollution → Render-Gadget → Egress Chain   ★ highest value
+            parents: [GEN-1-01 × GEN-1-03 × P-DOMP]
+            conf 0.55 · emerging(leg1)/theoretical(full)
+            domains: supply-chain, data, web, crypto
+            note: leg-1 real; full chain gated on a sink reading inherited
+                  options — not wired today. Primary regression to guard.
+  GEN-2-02  Persistent Workspace Poisoning via Service Worker + IndexedDB
+            parents: [service-worker × indexeddb-record × GEN-1-02]
+            conf 0.35 · theoretical · domains: web, data, ai
+  GEN-2-03  Headless-Fetch Bot-Gate Bypass → Recon Surface
+            parents: [ua-allowlist × sec-fetch-heuristic × network-recon]
+            conf 0.30 · theoretical (by-design limitation)
+            domains: networks, web
+
+────────────────────────────────────────────────────────────────────────────
+GENERATION 3+  (branch × branch) — reserved; none synthesized this cycle
+────────────────────────────────────────────────────────────────────────────
+  Candidate seed for next cycle: GEN-2-01 × GEN-2-02 (pollution foothold made
+  persistent via IndexedDB re-infection) — defer until GEN-2-01's full chain
+  is shown wire-able, else it inherits GEN-2-01's theoretical gate.
+
+────────────────────────────────────────────────────────────────────────────
+DISCARDED (kept for provenance; do not re-synthesize)
+────────────────────────────────────────────────────────────────────────────
+  D-01  SSRF→cloud-metadata via provider base URL — impossible (fixed host
+        allow-list in llm.ts).
+  D-02  IDOR / tenant isolation — N/A (no server, no tenants).
+
+────────────────────────────────────────────────────────────────────────────
+TARGET DEFENCE LEDGER (what asherin already closes — informs novelty scoring)
+────────────────────────────────────────────────────────────────────────────
+  + no server / no account / no tenant plane
+  + provider keys: AES-256-GCM, non-extractable or PBKDF2+AES-KW; never in
+    localStorage/exports/logs; egress only to fixed provider hosts
+  + react-markdown with no rehype-raw (raw HTML not interpreted)
+  + CSP: no script/style unsafe-inline; frame-ancestors none; object-src none
+  + upload: ext+MIME+magic-byte whitelist; svg/executables blocked
+  + CSV/Excel formula-injection prefixes guarded
+  + service worker: first-party, scope-locked, updateViaCache none
+  These reduce novelty value of single-domain web/injection patterns; cross-
+  domain supply-chain/data patterns (GEN-1-01, GEN-2-01) score highest here.
+
+════════════════════════════════════════════════════════════════════════════
+END OF LIBRARY — next cycle appends GEN-3 branches and re-bases if Drive
+holds earlier generations.
+════════════════════════════════════════════════════════════════════════════

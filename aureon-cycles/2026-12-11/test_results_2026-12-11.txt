@@ -1,0 +1,128 @@
+════════════════════════════════════════════════════════════════════════════
+TEST RESULTS — 2026-12-11
+aureon · target: shep95/asherin.asherin @ aureon/wonderful-shannon-0nd691
+method: static review of committed source + `npm audit` on package-lock.json
+        NO live, destructive, or network-exploit tests were run.
+════════════════════════════════════════════════════════════════════════════
+
+SURFACES TESTED
+  S1  Provider API-key vault (src/lib/local/keys.ts)
+  S2  Browser→provider LLM streaming (src/lib/local/llm.ts)
+  S3  Markdown / HTML render sinks (react-markdown; ZaliCodeOutputPanel DOMPurify)
+  S4  File upload validation (src/lib/file-security.ts)
+  S5  Client-side document parsing (src/lib/data/parse.ts — xlsx/pdf/csv)
+  S6  Content-Security-Policy & headers (vercel.json, middleware.ts)
+  S7  Edge middleware bot-gate / rate-limit (middleware.ts)
+  S8  Dependency inventory vs. known CVEs (package-lock.json)
+
+──────────────────────────────────────────────────────────────────────────
+PER-SURFACE × PER-PATTERN FINDINGS
+──────────────────────────────────────────────────────────────────────────
+
+S1 vault × GEN-1-03 / D-01 .......................................... PASS
+   AES-256-GCM. Device mode = non-extractable WebCrypto key; passphrase mode
+   = PBKDF2 310k rounds + AES-KW wrap, unlocked per tab-session only. Keys
+   absent from localStorage, exports, logs. getProviderKey decrypts to memory
+   only at request assembly. No user-controllable provider base URL.
+   Severity: none. Remediation: none required.
+
+S2 llm.ts × D-01 .................................................... PASS
+   OPENAI_COMPAT_BASE is a fixed host allow-list; Authorization/x-api-key/
+   x-goog-api-key headers go only to those hosts + api.anthropic.com +
+   generativelanguage.googleapis.com. SSRF-to-metadata chain impossible.
+   Severity: none.
+
+S3 render sinks × GEN-1-02 / P-DOMP ................................. PASS (with INFO)
+   react-markdown used in 9 components; NO rehype-raw / allowDangerousHtml /
+   skipHtml-off anywhere → injected raw HTML is not interpreted. Default URL
+   transform blocks javascript: schemes. The sole dangerouslySetInnerHTML
+   (ZaliCodeOutputPanel.tsx:205) wraps DOMPurify.sanitize() with a FIXED config
+   over internally-generated highlight() output, not arbitrary remote HTML.
+   INFO (P-DOMP): dompurify 3.4.16 carries open audit advisories, but the app
+   uses none of the vulnerable modes (IN_PLACE / SAFE_FOR_TEMPLATES / XHTML).
+   Severity: info. Remediation direction: keep DOMPurify current on each dep
+   bump; never pass a merged/dynamic option bag into sanitize (guards GEN-2-01).
+
+S4 upload validation × GEN-1-01 .................................... WARN
+   Extension whitelist + MIME + magic-byte checks are sound against disguised
+   executables and SVG-script. BUT magic-byte check for .xlsx is just the ZIP
+   signature (PK\x03\x04) and .xls is OLE2 — both satisfied by a malicious
+   prototype-pollution workbook. Validation does NOT inspect parsed structure,
+   so it provides no defence against S5/GEN-1-01.
+   Severity: low (as a layer); it is simply not the right layer for this class.
+   Remediation direction: treat parse-time hardening (S5) as the real control.
+
+S5 document parsing × GEN-1-01 / GEN-2-01 .......................... FAIL (dependency)
+   parse.ts:128 `const XLSX = await import("xlsx")` then XLSX.read(buf,…) on a
+   user-supplied workbook. xlsx resolved = 0.18.5.
+     • CVE-2023-30533 — Prototype Pollution in SheetJS (fixed upstream 0.19.3)
+     • CVE-2024-22363 — ReDoS in SheetJS (fixed upstream 0.20.2)
+   Reachable from Whiteboard import and AdaptiveInputBar document attach.
+   NO fix is installable from npm — SheetJS's last npm publish is 0.18.5.
+   Generated-by: GEN-1-01 (real, leg-1); feeds GEN-2-01 (full chain theoretical
+   — see below).
+   Severity: HIGH (CVSS basis for CVE-2023-30533). Practical impact on THIS
+   app today: prototype pollution of the page's Object.prototype + a client-
+   side DoS (ReDoS/tab-freeze) on a hostile import. Escalation to DOM-XSS is
+   NOT currently wired (no sink reads inherited options — see GEN-2-01 check),
+   so the realistic near-term impact is pollution + DoS, not RCE/XSS today.
+   Remediation direction (pick one):
+     (a) Replace xlsx with the SheetJS CDN build pinned >=0.20.2, or migrate to
+         a maintained parser (e.g. exceljs for xlsx; keep a separate .xls path).
+     (b) Parse workbooks inside a Web Worker with Object.prototype frozen
+         (Object.freeze(Object.prototype) in the worker) so pollution cannot
+         escape to the main thread, plus a parse-time/row/size budget to blunt
+         ReDoS.
+     (c) At minimum: freeze Object.prototype before XLSX.read and wrap in a
+         timeout-guarded worker.
+
+S6 CSP / headers × GEN-1-03 ........................................ PASS (with INFO)
+   No script/style 'unsafe-inline'; frame-ancestors none; object-src none;
+   base-uri self; HSTS preload; COOP/CORP same-origin; CORS pinned to
+   www.asherin.com. Prior localhost http:// loosening already scoped to
+   workspace routes (SECURITY-AUDIT-2026-11, finding 1, fixed).
+   INFO (GEN-1-03): connect-src allows all https: (required for BYO-provider)
+   and script/worker allow cdn.jsdelivr.net. These are the widest egress/
+   supply-chain surfaces by design. Remediation direction: enumerate jsdelivr
+   runtime loads and add SRI where feasible; consider narrowing connect-src to
+   the provider host set at build time if BYO flexibility allows.
+
+S7 edge bot-gate × GEN-2-03 ........................................ PASS (by design)
+   UA allow/block lists + Sec-Fetch-Mode heuristic + per-edge token bucket.
+   Bypassable by a browser-shaped headless client (author documents it as a
+   speed bump). Not a security boundary — no non-public data sits behind it.
+   Severity: none (informational / working-as-intended).
+
+S8 dependency inventory × P-BUILD .................................. INFO
+   npm audit: 25 vulns (3 critical / 6 high / 15 moderate / 1 low).
+   SHIPPED-TO-BROWSER (user-facing): xlsx (high, S5 above), dompurify (S3),
+     react-router-dom 6.30.6 (high — open-redirect/ReDoS; reachable only where
+     nav targets are user-influenced; recommend bumping to a patched 6.x/7.x
+     and auditing any navigate() that takes external input).
+   BUILD/DEV-ONLY (NOT shipped to users): vite, vitest, @vitest/mocker,
+     esbuild, tinypool (proto-pollution→RCE gadget), cross-spawn, ws, glob,
+     minimatch, source-map-js, eslint/typescript-eslint, @tailwindcss/
+     typography, @tensorflow-models/pose-detection(rimraf), monaco-editor.
+     These are a developer-machine / CI supply-chain surface (CI poisoning,
+     dev-server cross-origin reads) — patch for hygiene, but they do NOT
+     affect deployed site visitors.
+
+──────────────────────────────────────────────────────────────────────────
+DEPENDENCY FLAGS (libraries in-stack matching ingested CVE data)
+──────────────────────────────────────────────────────────────────────────
+  xlsx            0.18.5   HIGH   runtime   CVE-2023-30533, CVE-2024-22363
+                                            NO npm fix — migrate/sandbox
+  dompurify       3.4.16   HIGH   runtime   audit advisories; unreachable modes
+  react-router-*  6.30.6   HIGH   runtime   open-redirect/ReDoS; bump advised
+  (build-only set) —       crit+  dev       hygiene bumps; not user-facing
+
+──────────────────────────────────────────────────────────────────────────
+SUMMARY
+──────────────────────────────────────────────────────────────────────────
+  PASS: S1, S2, S3, S6, S7
+  WARN: S4 (wrong layer for GEN-1-01), INFO on S3/S6/S8
+  FAIL: S5 — xlsx@0.18.5 prototype-pollution/ReDoS, runtime-reachable, no npm
+        fix. This is the single actionable finding of the cycle.
+  No finding is observed-in-wild against this target. All results from static
+  review; no live exploitation performed.
+════════════════════════════════════════════════════════════════════════════

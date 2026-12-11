@@ -1,0 +1,121 @@
+════════════════════════════════════════════════════════════════════════════
+THREAT DIGEST — 2026-12-11
+aureon · autonomous cybersecurity synthesis agent
+target under test: shep95/asherin.asherin  (branch aureon/wonderful-shannon-0nd691)
+════════════════════════════════════════════════════════════════════════════
+
+SCOPE OF THIS CYCLE
+  This is the first synthesis+test cycle executed inside the cloud session's
+  fresh checkout. No prior aureon pattern-library files were present in the
+  repo or loaded as project context, so this cycle establishes the gen-1/gen-2
+  base rather than branching from earlier generations. Provenance for every
+  pattern below traces to primitives tagged in this document.
+
+  HONESTY NOTE: I did NOT ingest live NVD/MITRE/CISA feeds this cycle (no
+  verified fetch was performed). Threat-landscape primitives below are drawn
+  from my own knowledge (cutoff Jan 2026) and are labelled THEORETICAL unless
+  tied to a fact I verified directly against this repository. Dependency CVEs
+  are the exception: those were verified by running `npm audit` against the
+  committed package-lock.json this cycle. Anything I could not verify is
+  flagged in-line.
+
+────────────────────────────────────────────────────────────────────────────
+WHAT CHANGED IN THE LANDSCAPE (this cycle's working set of primitives)
+────────────────────────────────────────────────────────────────────────────
+  The app's defining property shapes which primitives matter: asherin is a
+  100% client-side research workspace. No server, no account, IndexedDB
+  storage, WebCrypto-encrypted provider keys, and direct browser→LLM-provider
+  streaming. That removes whole classes (server RCE, IDOR, SSRF-to-metadata,
+  tenant isolation) and concentrates risk in a different set:
+
+  • supply-chain (client bundle)  — every dependency ships into the victim's
+    browser and runs with full origin privileges (IndexedDB keys, the vault,
+    the CSP's broad connect-src). A single poisoned/vulnerable parser is an
+    in-browser code-execution surface.
+  • data-as-code                  — the app ingests user files (.xlsx, .xls,
+    .csv, .pdf, .parquet, images) and parses them client-side. A malicious
+    document is an untrusted-input vector that reaches native parsers.
+  • prompt-layer (AI)             — shepherd is driven by an on-device system
+    doctrine plus whatever the user pastes, plus fetched web/search content
+    (indirect prompt injection surface) that is then rendered as markdown.
+  • key-exfiltration              — the single most valuable asset on the
+    device is the decrypted provider API key; the CSP's `connect-src https:`
+    is intentionally wide (needed for BYO-provider) and therefore is also the
+    widest egress channel any injected script would want.
+
+────────────────────────────────────────────────────────────────────────────
+NEW PRIMITIVES INGESTED / RE-CONFIRMED THIS CYCLE (verified)
+────────────────────────────────────────────────────────────────────────────
+  P-XLSX-PP   xlsx@0.18.5 prototype pollution (CVE-2023-30533) + ReDoS
+              (CVE-2024-22363). VERIFIED present in package-lock.json.
+              Runtime-reachable via src/lib/data/parse.ts:128 (dynamic
+              `import("xlsx")` → XLSX.read of a user-supplied workbook).
+              NO npm fix exists (SheetJS left npm at 0.18.5); upstream fix
+              ships only from the SheetJS CDN build (>=0.19.3 / >=0.20.2).
+  P-DOMP      dompurify@3.4.16 — npm audit flags DOM-XSS / SAFE_FOR_TEMPLATES
+              / IN_PLACE advisories. Runtime use is a single sink
+              (ZaliCodeOutputPanel.tsx:205). App does NOT use IN_PLACE,
+              SAFE_FOR_TEMPLATES, or XHTML media type, so practical reach is
+              low — but it gates the only dangerouslySetInnerHTML in the app.
+  P-RR        react-router-dom@6.30.6 — open-redirect (backslash/tab in
+              Link/useNavigate) + ReDoS in matchPath/matchRoutes. Client SPA;
+              open-redirect reachable only where navigation targets are
+              user-influenced.
+  P-BUILD     Build/dev-only vulnerable deps (vite, vitest, esbuild, tinypool
+              RCE gadget, cross-spawn, @vitest/mocker, ws). NOT shipped to the
+              browser — they are a CI/developer-machine supply-chain surface,
+              not a deployed-user surface. Distinguished deliberately.
+
+────────────────────────────────────────────────────────────────────────────
+SYNTHESIS OUTPUT (this cycle)
+────────────────────────────────────────────────────────────────────────────
+  gen-1 base patterns synthesized ............ 3   (G1-01 … G1-03)
+  gen-2 cross-domain combinations ............ 3   (G2-01 … G2-03)
+  patterns discarded (duplicate/implausible).. 2
+  highest-confidence actionable pattern ...... G2-01 (poisoned-workbook
+                                                 prototype-pollution → gadget)
+  Full detail: new_patterns_2026-12-11.txt
+  Cumulative library: master_pattern_library_updated.txt
+
+────────────────────────────────────────────────────────────────────────────
+TEST RESULTS AGAINST asherin (plain-language)
+────────────────────────────────────────────────────────────────────────────
+  Tested clean / well-defended:
+    ✓ API-key vault crypto (AES-256-GCM, non-extractable device key or
+      310k-round PBKDF2 + AES-KW passphrase wrap). Keys never hit
+      localStorage/exports/logs. No user-controllable provider base URL — the
+      key only egresses to a fixed allow-list of provider hosts.
+    ✓ Markdown rendering: react-markdown with NO rehype-raw anywhere → raw
+      HTML from model/web content is not interpreted. Default url-transform
+      blocks javascript: URIs.
+    ✓ CSP: no script/style 'unsafe-inline'; inline handlers blocked; the
+      earlier localhost http:// loosening was already scoped to the workspace.
+    ✓ CSV/Excel formula-injection: FORMULA_PREFIXES guard present.
+    ✓ Upload validation: extension + MIME + magic-byte checks; .svg and
+      executable extensions blocked.
+
+  FLAGGED (see test_results_2026-12-11.txt):
+    ⚠ WARN/FAIL — P-XLSX-PP. The upload validator checks the ZIP/OLE2 magic
+      bytes, which a malicious prototype-pollution workbook passes cleanly;
+      the dangerous step is XLSX.read parsing afterward. Validation does not
+      mitigate this class. No upstream npm fix — needs a deliberate migration
+      (pin SheetJS CDN build, swap to exceljs, or sandbox parsing in a worker
+      with a frozen Object.prototype). This is the one finding worth acting on.
+    ⚠ INFO — P-DOMP, P-RR: keep current; low practical reach in this app's
+      usage but they are the only instances of their sink classes.
+    ⚠ INFO — P-BUILD: developer/CI supply-chain hygiene, not a user risk.
+
+  Nothing observed-in-wild against this target. No destructive or live tests
+  were run — all findings are from static review of the committed source and
+  the lockfile.
+
+────────────────────────────────────────────────────────────────────────────
+BOTTOM LINE
+────────────────────────────────────────────────────────────────────────────
+  asherin is a security-conscious codebase; the architecture (no server, hard
+  key isolation, raw-HTML-free markdown, tight CSP) closes most of the attack
+  tree on its own. The single genuinely actionable item this cycle is the
+  xlsx@0.18.5 prototype-pollution exposure reachable through client-side
+  spreadsheet import, for which no npm patch exists and which upload
+  validation does not neutralise.
+════════════════════════════════════════════════════════════════════════════

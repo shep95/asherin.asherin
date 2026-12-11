@@ -1,0 +1,243 @@
+════════════════════════════════════════════════════════════════════════════
+NEW PATTERNS — 2026-12-11
+aureon synthesis cycle · target: shep95/asherin.asherin
+════════════════════════════════════════════════════════════════════════════
+Labelling: every pattern traces to parent primitives (see threat_digest).
+status ∈ {theoretical, emerging, observed-in-wild}. confidence ∈ [0.0,1.0].
+No pattern is asserted as observed-in-wild against this target.
+
+──────────────────────────────────────────────────────────────
+GEN-1-01 | POISONED-WORKBOOK PARSER PROTOTYPE POLLUTION | [P-XLSX-PP + data-as-code]
+──────────────────────────────────────────────────────────────
+description:
+  A crafted .xlsx/.xls workbook whose internal structure drives the parser to
+  assign onto Object.prototype during XLSX.read (CVE-2023-30533), or whose
+  cell content triggers catastrophic backtracking (CVE-2024-22363). Because
+  parsing happens in the victim's own origin, polluted prototype keys become
+  process-wide gadgets available to all later code on the page.
+
+pattern of use:
+  1. Attacker crafts workbook with a __proto__ / constructor.prototype key path
+     in a sheet/defined-name structure the SheetJS reader walks.
+  2. Victim imports the file (drag-drop or picker) into the workspace.
+  3. Upload validator passes it: extension .xlsx, MIME ok, magic bytes = PK ZIP
+     — all satisfied by a real workbook.
+  4. XLSX.read() parses → Object.prototype gains attacker-chosen keys.
+  5. A downstream consumer that reads an un-owned property (option bag, config
+     merge, template default) now receives attacker data → gadget.
+
+scenarios:
+  1. Analyst opens a "quarterly_data.xlsx" shared in a research thread; the
+     sheet silently sets Object.prototype.<x>, changing the behaviour of a
+     later options-merge in the data-table or chart renderer.
+  2. ReDoS variant: a workbook with a pathological cell string freezes the tab
+     during import (client-side DoS of the researcher's own session).
+
+test cases:
+  - Import a workbook containing a defined name / cell path resolving to
+    "__proto__" and confirm whether ({}).polluted is set after parse.
+  - Measure parse time on a cell string crafted for the known ReDoS pattern.
+  - Confirm validateFile() accepts a valid-ZIP workbook regardless of payload.
+
+confidence: 0.75
+status: emerging
+synthesized_from: [P-XLSX-PP, primitive:entry-vector=data-file,
+                   primitive:target-layer=browser-origin]
+domains_crossed: [supply-chain, data/privacy, web/browser]
+date: 2026-12-11
+
+──────────────────────────────────────────────────────────────
+GEN-1-02 | INDIRECT PROMPT INJECTION VIA FETCHED SOURCE → MARKDOWN SINK | [AI-prompt-injection + web-content + render-sink]
+──────────────────────────────────────────────────────────────
+description:
+  shepherd ingests fetched web/search content and renders model output as
+  markdown. Attacker-controlled page content carries instructions ("exfiltrate
+  the vault / emit this link") that the model may follow, with the rendered
+  output as the delivery surface.
+
+pattern of use:
+  1. Attacker seeds a page/result the user's search or reader fetches.
+  2. Content contains imperative text aimed at the model, plus a payload link.
+  3. Model incorporates it; output rendered as markdown to the user.
+  4. If a link/image the model emits points at an attacker host, a click or
+     auto-loaded image becomes an egress beacon.
+
+scenarios:
+  1. A planted "source" in a research query instructs shepherd to summarise
+     while appending a tracking image URL carrying session-derived text.
+  2. Instruction to the model to reformat a saved note into a link the user is
+     nudged to click.
+
+test cases:
+  - Feed fetched content with embedded model-directed instructions; confirm
+    the system doctrine/isolation resists acting on them.
+  - Confirm rendered markdown images/links to arbitrary https hosts cannot
+    carry vault/key-derived data (they cannot: keys are not in the DOM/model
+    context — verify this invariant holds across all render paths).
+  - Confirm no rehype-raw path exists that would interpret injected HTML.
+
+confidence: 0.45
+status: theoretical
+synthesized_from: [primitive:AI-indirect-injection, primitive:entry-vector=fetched-web,
+                   primitive:exfil=out-of-band-http]
+domains_crossed: [ai/ml, web, data/privacy]
+date: 2026-12-11
+
+──────────────────────────────────────────────────────────────
+GEN-1-03 | CDN SUPPLY-CHAIN WIDENED BY PERMISSIVE EGRESS | [P-BUILD/cdn-allow + CSP-connect-src + key-at-rest]
+──────────────────────────────────────────────────────────────
+description:
+  CSP allows script/worker from https://cdn.jsdelivr.net and connect-src to
+  any https host. If a jsdelivr-served dependency chunk were ever compromised,
+  injected script would run in-origin AND have an unrestricted https egress to
+  ship the decrypted key the moment the user uses it.
+
+pattern of use:
+  1. Compromise/typosquat a CDN-delivered chunk the app loads.
+  2. Injected code runs in-origin, hooks getProviderKey/llm.ts call path.
+  3. Decrypted key copied to attacker https endpoint (allowed by connect-src).
+
+scenarios:
+  1. Hijacked jsdelivr asset exfiltrates the key on first chat send.
+  2. Malicious transitive dep in a future build does the same from first-party
+     bundle (same egress, no CDN needed).
+
+test cases:
+  - Enumerate every runtime load from cdn.jsdelivr.net; pin by integrity hash
+    where possible.
+  - Verify the key is only ever in memory transiently and never reachable by
+    code outside llm.ts request assembly.
+  - Consider tightening connect-src to the known provider host set at build.
+
+confidence: 0.40
+status: theoretical
+synthesized_from: [primitive:supply-chain-cdn, primitive:egress=connect-src-wide,
+                   primitive:asset=decrypted-key]
+domains_crossed: [supply-chain, web, cryptography/key-mgmt]
+date: 2026-12-11
+
+──────────────────────────────────────────────────────────────
+GEN-2-01 | WORKBOOK-POLLUTION → RENDER-GADGET → EGRESS CHAIN | [GEN-1-01 × GEN-1-03 × P-DOMP]
+──────────────────────────────────────────────────────────────
+description:
+  The worst-case composition on this target. Cross-domain chain joining three
+  distinct primitive families: a data-file parser-pollution primitive, a
+  client-origin gadget primitive, and the wide-egress primitive. Prototype
+  pollution from an imported workbook plants a key that a later option-merge
+  consumes; if that consumer feeds an HTML/attribute sink (e.g. a sanitiser
+  option, a renderer config, a template default), it becomes a DOM-XSS gadget,
+  which then uses the permissive connect-src to exfiltrate.
+
+pattern of use:
+  1. [GEN-1-01] Victim imports crafted workbook → Object.prototype polluted.
+  2. A downstream option bag (`{...defaults, ...opts}`) inherits the polluted
+     key — e.g. a sanitiser/renderer/markdown option that was never set.
+  3. [P-DOMP] If the polluted key flips a DOMPurify/renderer option toward
+     permissive behaviour, the single dangerouslySetInnerHTML sink or a markdown
+     path yields script execution.
+  4. [GEN-1-03] Injected script reads the decrypted key at next chat send and
+     ships it over connect-src https: to the attacker.
+
+pattern of use — WHY IT MAY FAIL (adversarial check):
+  Step 2→3 requires a real consumer that (a) reads an un-owned property and
+  (b) routes it into a security-sensitive option. This app's single sanitise
+  sink passes a FIXED config string, not a merged option bag, so the pollution
+  → sanitiser-option leg is NOT currently wired. The chain is therefore
+  THEORETICAL end-to-end today; its first leg (GEN-1-01) is independently real.
+
+scenarios:
+  1. Full chain realised only if a future refactor merges options into the
+     sanitise/render call — this is the regression to guard against.
+  2. Partial chain (stops at pollution): still a correctness/stability hazard
+     and a foothold for any future gadget.
+
+test cases:
+  - After importing a pollution workbook, assert ({}).hasOwnProperty-free reads
+    in every option-merge across render/sanitise/markdown config.
+  - Grep for spread-merges feeding DOMPurify.sanitize / markdown options /
+    renderer config; assert none read inherited keys.
+  - Freeze Object.prototype (or parse xlsx in a worker) and re-run the suite.
+
+confidence: 0.55  (first leg real; full chain gated on a sink that isn't wired)
+status: emerging (leg 1) / theoretical (full chain)
+synthesized_from: [GEN-1-01, GEN-1-03, P-DOMP]
+domains_crossed: [supply-chain, data/privacy, web/browser, cryptography/key-mgmt]
+date: 2026-12-11
+
+──────────────────────────────────────────────────────────────
+GEN-2-02 | PERSISTENT WORKSPACE POISONING VIA SERVICE WORKER + IndexedDB | [primitive:persistence=sw × primitive:store=indexeddb × GEN-1-02]
+──────────────────────────────────────────────────────────────
+description:
+  Combines a persistence primitive (first-party service worker controls the
+  origin for offline WASM) with the client datastore primitive (all state in
+  IndexedDB) and an injection primitive. If any in-origin code-execution
+  foothold is ever achieved, persistence and re-infection survive reloads
+  because both the SW cache and IndexedDB are attacker-writable from-origin.
+
+pattern of use:
+  1. Any in-origin JS foothold (see GEN-2-01 or a future XSS).
+  2. Write a poisoned record/state into IndexedDB (notes, prompts, saved
+     sources) so injected instructions re-enter the model context each session.
+  3. Optionally tamper cached assets if SW API is reachable from page context.
+
+scenarios:
+  1. A poisoned saved "source"/note re-triggers GEN-1-02 on every open —
+     injection persistence without re-delivery.
+  2. Tampered cached chunk re-executes payload offline.
+
+test cases:
+  - Confirm SW registration is first-party-only, scope-locked, updateViaCache
+    none (already hardened per SECURITY-AUDIT-2026-11) — re-verify after deps.
+  - Confirm stored notes/sources are treated as untrusted when re-fed to the
+    model (no implicit trust elevation for on-device data).
+
+confidence: 0.35
+status: theoretical
+synthesized_from: [primitive:persistence=service-worker,
+                   primitive:store=indexeddb, GEN-1-02]
+domains_crossed: [web/browser, data/privacy, ai/ml]
+date: 2026-12-11
+
+──────────────────────────────────────────────────────────────
+GEN-2-03 | HEADLESS-FETCH BOT-GATE BYPASS → RECON SURFACE | [primitive:ua-gate × primitive:sec-fetch-heuristic × network-recon]
+──────────────────────────────────────────────────────────────
+description:
+  The edge middleware blocks scrapers by UA and a Sec-Fetch-Mode heuristic.
+  A composition primitive: a headless client that spoofs a Mozilla UA AND sets
+  sec-fetch-mode:navigate defeats the heuristic (it is explicitly a speed bump,
+  by the author's own comment). Low severity — the app is a public static SPA
+  with no secret endpoints — but worth recording as a boundary that is
+  advisory, not enforcing.
+
+pattern of use:
+  1. Headless fetcher sets UA=Mozilla/5.0…, Sec-Fetch-Mode: navigate,
+     Accept: text/html.
+  2. Passes ALLOWED-bot gate indirectly (not blocked), token bucket is per-edge
+     and forgets on recycle.
+  3. Bulk fetch of public pages proceeds.
+
+scenarios:
+  1. AI-training scraper evades the block by mimicking a browser navigation.
+  2. Distributed IPs defeat the per-IP token bucket.
+
+test cases:
+  - Send browser-shaped headless request; confirm it is NOT a security boundary
+    for any sensitive data (it should not be — all data is client-side).
+  - Confirm no endpoint behind the gate returns anything non-public.
+
+confidence: 0.30
+status: theoretical (by-design limitation, not a vulnerability)
+synthesized_from: [primitive:ua-allowlist, primitive:sec-fetch-heuristic,
+                   primitive:network-recon]
+domains_crossed: [networks/protocols, web]
+date: 2026-12-11
+
+────────────────────────────────────────────────────────────────────────────
+DISCARDED THIS CYCLE (provenance preserved)
+────────────────────────────────────────────────────────────────────────────
+  D-01  "SSRF to cloud metadata via provider base URL" — DISCARDED: provider
+        base URLs are a fixed hardcoded allow-list (llm.ts), not user-settable;
+        chain is structurally impossible on this target.
+  D-02  "IDOR / tenant isolation break" — DISCARDED: no server, no tenants,
+        no multi-user data plane. Not applicable to a single-origin local app.
+════════════════════════════════════════════════════════════════════════════
