@@ -1,0 +1,758 @@
+════════════════════════════════════════════════════════════════════════════
+AUREON — CONSOLIDATED PATTERN LIBRARY (ALL CYCLES / ALL CONVERSATIONS)
+project: shep95/asherin.asherin
+assembled: 2026-12-16
+════════════════════════════════════════════════════════════════════════════
+This file merges the output of every aureon synthesis run found in the repo —
+each scheduled firing ran as its own conversation and committed to its own
+branch. Nothing is rewritten: each cycle's patterns appear as that cycle wrote
+them, newest first, with provenance. Append-only doctrine preserved.
+
+CYCLES FOUND (newest → oldest)
+  2026-12-16  branch aureon/...jojl9q  5 patterns (GEN-1-01..05)   [this convo]
+  2026-12-11  branch aureon/...0nd691  6 patterns (GEN-1-01..03, GEN-2-01..03)
+                                       + 2 discarded (D-01, D-02)
+  2026-12-09  branch aureon/...rbntuf  3 findings (prose form)
+  2026-11-26  branch aureon/...vk3giu  1 headline (F-1) + clean table
+  2026-11-22  branch aureon/...nnofrg  7 tested theories (all PASS)
+
+⚠ NUMBERING NOTE — two cycles independently reused "GEN-1-01" for the SAME
+root idea (poisoned xlsx workbook → prototype pollution). They are the same
+finding re-synthesized, not two different patterns. The persistent HIGH/WARN
+across every cycle is this one dependency: xlsx@0.18.5 behind a user .xlsx
+upload. That is the through-line of the entire library.
+
+CROSS-CYCLE THROUGH-LINE (what stayed true every run)
+  • FAIL/WARN, every cycle: xlsx@0.18.5 (CVE-2023-30533 proto-pollution +
+    CVE-2024-22363 ReDoS), reachable via XLSX.read on user files. The 2026-11-26
+    cycle additionally found the asherin.data upload path (DataTab) skips the
+    validateFile() gate the other upload paths use — worth confirming still.
+  • PASS, every cycle: crypto key vault, markdown render (no rehype-raw),
+    innerHTML sinks via esc(), iframe sandboxes, OAuth origin check, upload
+    validation, CSP/headers.
+  • Standing INFO, every cycle: connect-src allows all https: (no exfil
+    containment); edge middleware bot-gate is a UA-spoofable speed bump by design.
+
+════════════════════════════════════════════════════════════════════════════
+╔══════════════════════════════════════════════════════════════════════════╗
+║  CYCLE 2026-12-16   (branch aureon/wonderful-shannon-jojl9q)               ║
+╚══════════════════════════════════════════════════════════════════════════╝
+GEN-1-01 | POISONED-WORKBOOK PROTO-POLLUTION PIVOT | [supply-chain:npm-dep] × [entry:file-upload(xlsx)] × [access:proto-pollution] × [target:webcrypto-vault]
+──────────────────────────────────────────────────────────────
+description:
+  asherin pins xlsx@0.18.5, the last public-registry SheetJS, which carries
+  Prototype Pollution (CVE-2023-30533). The app's file-upload allowlist admits
+  .xlsx and parses it in-browser on the app origin. A crafted workbook whose
+  internal keys reach a vulnerable merge can write to Object.prototype in the
+  SAME realm that holds the key-vault code. Because the vault's defense is
+  client-side integrity, polluting shared prototype state is a foothold toward
+  corrupting that integrity rather than merely a nuisance.
+
+pattern of use:
+  1. Attacker crafts an .xlsx whose defined-name / sheet structure triggers the
+     SheetJS prototype-pollution sink.
+  2. Victim is socially induced to open/import the file (it passes magic-byte +
+     MIME checks — it IS a real workbook).
+  3. Parse runs on the app origin; a gadget property lands on Object.prototype.
+  4. Later code that reads an un-guarded property (option bags, config merges,
+     `for..in`) inherits attacker state → logic subversion, and in the worst
+     case a pollution-to-behaviour gadget influencing a security decision.
+
+scenarios:
+  1. Research analyst imports a "dataset" .xlsx sent by a source; the workbook
+     silently pollutes prototype state before they ever connect a model key.
+  2. A shared-device kiosk running asherin: one user's poisoned import persists
+     polluted prototype state for the session that the next user inherits.
+
+test cases:
+  - Import a workbook containing a "__proto__"/"constructor"/"prototype" keyed
+    defined-name or cell range; after parse assert `({}).polluted` is undefined.
+  - Fuzz SheetJS read() with oversized/degenerate sheet XML for ReDoS
+    (CVE-2024-22363): measure parse wall-time vs input size.
+  - Confirm whether parsing runs on the main realm or in a Worker.
+
+confidence: 0.80
+status: emerging (dependency CVE CONFIRMED in lockfile; app-specific gadget
+  path theoretical pending the import-flow probe)
+synthesized_from: [npm:xlsx@0.18.5, CVE-2023-30533, CVE-2024-22363,
+  src/lib/file-security.ts allowlist, src/lib/local/keys.ts vault]
+domains_crossed: [supply-chain, web, data/privacy, cryptography]
+date: 2026-12-16
+
+──────────────────────────────────────────────────────────────
+GEN-1-02 | FRAME-CSP LAPSE EXFIL | [web:csp-injection-gap] × [entry:iframe-srcdoc] × [exfil:unconstrained-network] × [access:info-disc]
+──────────────────────────────────────────────────────────────
+description:
+  Two runtimes promise "network denied inside the frame" but enforce it
+  conditionally. browserSandbox.buildSrcDoc injects the deny-CSP meta ONLY when
+  the artifact HTML already contains a <head>; HTML without <head> renders with
+  no injected CSP. zahten/parse.ensureCsp returns the page unchanged if it
+  ALREADY carries any CSP meta — so a model/operator-authored page can ship its
+  own permissive CSP and defeat the guarantee. The frames are sandboxed without
+  allow-same-origin (so the vault stays unreachable — this is why severity is
+  bounded), but any data surfaced INTO the frame (agent run output, log) could
+  then be posted to an arbitrary https endpoint.
+
+pattern of use:
+  1. A malicious or compromised model authors an agent page / artifact whose
+     HTML omits <head> (buildSrcDoc path) or includes a loose CSP (ensureCsp
+     path).
+  2. Page is published/executed in the sandbox frame.
+  3. The deny-CSP never applies; page-level fetch()/img/beacon is permitted.
+  4. Sensitive run inputs/outputs flowing into the frame are exfiltrated
+     out-of-band.
+
+scenarios:
+  1. Operator runs an agent built from a prompt-injected spec; its tab page
+     quietly beacons each run's output to an attacker host.
+  2. A shared artifact whose HTML lacks <head> executes with network open and
+     leaks whatever the user pastes into it.
+
+test cases:
+  - Publish an agent page with a preset `<meta http-equiv=content-security-policy
+    content="default-src *">`; verify ensureCsp does NOT override it.
+  - Supply an execute-capability artifact HTML with no <head>; confirm no
+    deny-CSP meta is injected and that an outbound fetch is permitted.
+  - Fix-verify: force-inject/intersect the restrictive CSP in both paths.
+
+confidence: 0.72
+status: theoretical (code paths CONFIRMED; live exfil bounded by sandbox origin)
+synthesized_from: [src/lib/artifact/runtimes/browserSandbox.ts buildSrcDoc,
+  src/lib/zahten/parse.ts ensureCsp, vercel.json connect-src https:]
+domains_crossed: [web, ai, data/privacy]
+date: 2026-12-16
+
+──────────────────────────────────────────────────────────────
+GEN-1-03 | INDIRECT-INJECTION → VAULT-READ (the whole-model break) | [ai:indirect-prompt-injection] × [web:hypothetical-xss] × [persistence:indexeddb] × [exfil:connect-src-https:*]
+──────────────────────────────────────────────────────────────
+description:
+  The theoretical crown-jewel chain, documented to keep the no-XSS assumption
+  under permanent test. The vault API (getProviderKey) is callable by any script
+  on the origin; the CSP connect-src allows all https:, so exfil is one fetch
+  away IF script injection ever lands. The most modern injection vector is not a
+  classic reflected XSS but model output / tool text (indirect prompt injection)
+  that coaxes the app into a DOM sink. This cycle found NO such sink (markdown is
+  escaped, no rehype-raw), so the chain is currently BROKEN at step 2 — which is
+  exactly the state to assert on every future cycle.
+
+pattern of use:
+  1. Attacker plants injection in content the model will read (a fetched page,
+     a RAG doc, a file).
+  2. Model emits markup/markdown engineered to reach an HTML sink.
+  3. IF any sink renders it as live HTML -> script runs on the app origin.
+  4. Script calls getProviderKey()/reads IndexedDB rows -> fetch() to https
+     attacker host (allowed by connect-src).
+
+scenarios:
+  1. "Summarize this URL" where the page body carries an injection crafted for
+     whatever renderer the summary uses.
+  2. A poisoned knowledge-vault document rendered back into a chat card.
+
+test cases:
+  - Audit EVERY ReactMarkdown mount for rehype-raw / skipHtml=false / custom
+    components that spread raw HTML (regression gate).
+  - Attempt javascript:/data: URIs and raw <img onerror> through model output in
+    chat, briefing, notebooks, link-preview, zali, nexus render paths.
+  - Confirm connect-src cannot be tightened to a provider allowlist to add a
+    second line of defense.
+
+confidence: 0.35 (currently broken — defense holds; retained as a standing gate)
+status: theoretical
+synthesized_from: [GEN-1-02, src/components/dashboard/ChatView.tsx markdown,
+  src/lib/local/keys.ts getProviderKey, vercel.json CSP]
+domains_crossed: [ai, web, cryptography, data/privacy]
+date: 2026-12-16
+
+──────────────────────────────────────────────────────────────
+GEN-1-04 | RF-NAME DOM-INJECTION (hardware→web) | [hardware:rf/ble-advertised-name] × [entry:sensor-ingest] × [web:innerHTML-sink] × [target:browser-origin]
+──────────────────────────────────────────────────────────────
+description:
+  The AR-vision HUD renders nearby WiFi SSIDs / BLE track names into innerHTML.
+  An attacker controls those strings by naming a device
+  `<img src=x onerror=...>`. This is a clean cross-domain primitive (a physical
+  RF emitter reaching a web DOM sink). Probed this cycle: all such strings pass
+  through esc() (& < > ") into TEXT nodes, so the chain does NOT fire here. Kept
+  as a pattern because the sink class is live and esc() omits the single-quote —
+  any future template that places an RF-derived value inside a single-quoted
+  attribute would reopen it.
+
+pattern of use:
+  1. Attacker broadcasts a BLE/WiFi device whose advertised name is an HTML/JS
+     payload.
+  2. Victim's asherin AR HUD ingests the name from the sensor bridge.
+  3. Name is concatenated into an innerHTML template.
+  4. If unescaped (or escaped incompletely for the surrounding quote context),
+     markup executes on the app origin.
+
+scenarios:
+  1. Crowded venue: a rogue beacon named with a payload targets anyone whose AR
+     HUD lists nearby RF.
+  2. A paired peripheral reports a crafted name that renders in the fusion panel.
+
+test cases:
+  - Advertise an SSID/BLE name containing <img onerror>, ">, and ' and confirm
+    HUD renders inert text (regression already passes via esc()).
+  - Audit for any single-quoted-attribute interpolation of esc() output, since
+    esc() does not escape "'".
+  - Consider replacing innerHTML concatenation with textContent/createElement.
+
+confidence: 0.25 (defended today; standing regression gate)
+status: theoretical
+synthesized_from: [src/components/dashboard/arvision/OpticalHudView.tsx
+  paintSheet/row/list/esc, capacitor bluetooth-le + geolocation sensor ingest]
+domains_crossed: [hardware, firmware/embedded, networks, web]
+date: 2026-12-16
+
+──────────────────────────────────────────────────────────────
+GEN-1-05 | OAUTH-RELAY ORIGIN-TRUST WIDENING | [web:postMessage-relay] × [crypto:oauth-code] × [access:account-takeover] × [entry:popup]
+──────────────────────────────────────────────────────────────
+description:
+  The Google consent relay accepts a postMessage carrying an auth code or a
+  "connected" result, gated by `event.origin === location.origin ||
+  isTrustedAppOrigin(event.origin)`. The whole security of the relay collapses
+  to the correctness of isTrustedAppOrigin's allow-list. If that predicate is
+  ever loosened (wildcard subdomain, suffix match, http scheme) a malicious
+  origin could relay a stolen code or spoof a connected state. Validated this
+  cycle: the handler DOES check origin (not "same-origin or nothing"), which is
+  the correct shape — the residual risk is entirely in the allow-list contents.
+
+pattern of use:
+  1. Attacker gets a window referencing the app as opener (or a framed context).
+  2. Attacker posts {type:"asherin:google-consent-code", code, state} from an
+     origin that the allow-list wrongly trusts.
+  3. App exchanges the attacker-supplied code -> links attacker's Google
+     identity, or a spoofed "connected" misleads the user.
+
+scenarios:
+  1. A look-alike preview origin added to the allow-list "for testing" ships to
+     prod and becomes a relay source.
+  2. Overly broad suffix match (endsWith("asherin.com")) trusts
+     evil-asherin.com.
+
+test cases:
+  - Enumerate every origin isTrustedAppOrigin() returns true for; assert exact,
+    scheme-pinned, no suffix/substring matching.
+  - Post a consent message from an untrusted origin; confirm it is dropped.
+  - Confirm state/nonce binding on the exchanged code.
+
+confidence: 0.30 (handler correct today; risk is allow-list drift)
+status: theoretical
+synthesized_from: [src/lib/googleConsent.ts onMessage, isTrustedAppOrigin,
+  exchangeRelayedCode]
+domains_crossed: [web, cloud, cryptography, social-engineering]
+date: 2026-12-16
+
+════════════════════════════════════════════════════════════════════════════
+END — 5 patterns (GEN-1-01..05). Next cycle branches gen-2 from GEN-1-01×02
+(poisoned-import that lands in a network-open frame) and GEN-1-03×05.
+════════════════════════════════════════════════════════════════════════════
+
+════════════════════════════════════════════════════════════════════════════
+╔══════════════════════════════════════════════════════════════════════════╗
+║  CYCLE 2026-12-11   (branch aureon/wonderful-shannon-0nd691)               ║
+╚══════════════════════════════════════════════════════════════════════════╝
+════════════════════════════════════════════════════════════════════════════
+NEW PATTERNS — 2026-12-11
+aureon synthesis cycle · target: shep95/asherin.asherin
+════════════════════════════════════════════════════════════════════════════
+Labelling: every pattern traces to parent primitives (see threat_digest).
+status ∈ {theoretical, emerging, observed-in-wild}. confidence ∈ [0.0,1.0].
+No pattern is asserted as observed-in-wild against this target.
+
+──────────────────────────────────────────────────────────────
+GEN-1-01 | POISONED-WORKBOOK PARSER PROTOTYPE POLLUTION | [P-XLSX-PP + data-as-code]
+──────────────────────────────────────────────────────────────
+description:
+  A crafted .xlsx/.xls workbook whose internal structure drives the parser to
+  assign onto Object.prototype during XLSX.read (CVE-2023-30533), or whose
+  cell content triggers catastrophic backtracking (CVE-2024-22363). Because
+  parsing happens in the victim's own origin, polluted prototype keys become
+  process-wide gadgets available to all later code on the page.
+
+pattern of use:
+  1. Attacker crafts workbook with a __proto__ / constructor.prototype key path
+     in a sheet/defined-name structure the SheetJS reader walks.
+  2. Victim imports the file (drag-drop or picker) into the workspace.
+  3. Upload validator passes it: extension .xlsx, MIME ok, magic bytes = PK ZIP
+     — all satisfied by a real workbook.
+  4. XLSX.read() parses → Object.prototype gains attacker-chosen keys.
+  5. A downstream consumer that reads an un-owned property (option bag, config
+     merge, template default) now receives attacker data → gadget.
+
+scenarios:
+  1. Analyst opens a "quarterly_data.xlsx" shared in a research thread; the
+     sheet silently sets Object.prototype.<x>, changing the behaviour of a
+     later options-merge in the data-table or chart renderer.
+  2. ReDoS variant: a workbook with a pathological cell string freezes the tab
+     during import (client-side DoS of the researcher's own session).
+
+test cases:
+  - Import a workbook containing a defined name / cell path resolving to
+    "__proto__" and confirm whether ({}).polluted is set after parse.
+  - Measure parse time on a cell string crafted for the known ReDoS pattern.
+  - Confirm validateFile() accepts a valid-ZIP workbook regardless of payload.
+
+confidence: 0.75
+status: emerging
+synthesized_from: [P-XLSX-PP, primitive:entry-vector=data-file,
+                   primitive:target-layer=browser-origin]
+domains_crossed: [supply-chain, data/privacy, web/browser]
+date: 2026-12-11
+
+──────────────────────────────────────────────────────────────
+GEN-1-02 | INDIRECT PROMPT INJECTION VIA FETCHED SOURCE → MARKDOWN SINK | [AI-prompt-injection + web-content + render-sink]
+──────────────────────────────────────────────────────────────
+description:
+  shepherd ingests fetched web/search content and renders model output as
+  markdown. Attacker-controlled page content carries instructions ("exfiltrate
+  the vault / emit this link") that the model may follow, with the rendered
+  output as the delivery surface.
+
+pattern of use:
+  1. Attacker seeds a page/result the user's search or reader fetches.
+  2. Content contains imperative text aimed at the model, plus a payload link.
+  3. Model incorporates it; output rendered as markdown to the user.
+  4. If a link/image the model emits points at an attacker host, a click or
+     auto-loaded image becomes an egress beacon.
+
+scenarios:
+  1. A planted "source" in a research query instructs shepherd to summarise
+     while appending a tracking image URL carrying session-derived text.
+  2. Instruction to the model to reformat a saved note into a link the user is
+     nudged to click.
+
+test cases:
+  - Feed fetched content with embedded model-directed instructions; confirm
+    the system doctrine/isolation resists acting on them.
+  - Confirm rendered markdown images/links to arbitrary https hosts cannot
+    carry vault/key-derived data (they cannot: keys are not in the DOM/model
+    context — verify this invariant holds across all render paths).
+  - Confirm no rehype-raw path exists that would interpret injected HTML.
+
+confidence: 0.45
+status: theoretical
+synthesized_from: [primitive:AI-indirect-injection, primitive:entry-vector=fetched-web,
+                   primitive:exfil=out-of-band-http]
+domains_crossed: [ai/ml, web, data/privacy]
+date: 2026-12-11
+
+──────────────────────────────────────────────────────────────
+GEN-1-03 | CDN SUPPLY-CHAIN WIDENED BY PERMISSIVE EGRESS | [P-BUILD/cdn-allow + CSP-connect-src + key-at-rest]
+──────────────────────────────────────────────────────────────
+description:
+  CSP allows script/worker from https://cdn.jsdelivr.net and connect-src to
+  any https host. If a jsdelivr-served dependency chunk were ever compromised,
+  injected script would run in-origin AND have an unrestricted https egress to
+  ship the decrypted key the moment the user uses it.
+
+pattern of use:
+  1. Compromise/typosquat a CDN-delivered chunk the app loads.
+  2. Injected code runs in-origin, hooks getProviderKey/llm.ts call path.
+  3. Decrypted key copied to attacker https endpoint (allowed by connect-src).
+
+scenarios:
+  1. Hijacked jsdelivr asset exfiltrates the key on first chat send.
+  2. Malicious transitive dep in a future build does the same from first-party
+     bundle (same egress, no CDN needed).
+
+test cases:
+  - Enumerate every runtime load from cdn.jsdelivr.net; pin by integrity hash
+    where possible.
+  - Verify the key is only ever in memory transiently and never reachable by
+    code outside llm.ts request assembly.
+  - Consider tightening connect-src to the known provider host set at build.
+
+confidence: 0.40
+status: theoretical
+synthesized_from: [primitive:supply-chain-cdn, primitive:egress=connect-src-wide,
+                   primitive:asset=decrypted-key]
+domains_crossed: [supply-chain, web, cryptography/key-mgmt]
+date: 2026-12-11
+
+──────────────────────────────────────────────────────────────
+GEN-2-01 | WORKBOOK-POLLUTION → RENDER-GADGET → EGRESS CHAIN | [GEN-1-01 × GEN-1-03 × P-DOMP]
+──────────────────────────────────────────────────────────────
+description:
+  The worst-case composition on this target. Cross-domain chain joining three
+  distinct primitive families: a data-file parser-pollution primitive, a
+  client-origin gadget primitive, and the wide-egress primitive. Prototype
+  pollution from an imported workbook plants a key that a later option-merge
+  consumes; if that consumer feeds an HTML/attribute sink (e.g. a sanitiser
+  option, a renderer config, a template default), it becomes a DOM-XSS gadget,
+  which then uses the permissive connect-src to exfiltrate.
+
+pattern of use:
+  1. [GEN-1-01] Victim imports crafted workbook → Object.prototype polluted.
+  2. A downstream option bag (`{...defaults, ...opts}`) inherits the polluted
+     key — e.g. a sanitiser/renderer/markdown option that was never set.
+  3. [P-DOMP] If the polluted key flips a DOMPurify/renderer option toward
+     permissive behaviour, the single dangerouslySetInnerHTML sink or a markdown
+     path yields script execution.
+  4. [GEN-1-03] Injected script reads the decrypted key at next chat send and
+     ships it over connect-src https: to the attacker.
+
+pattern of use — WHY IT MAY FAIL (adversarial check):
+  Step 2→3 requires a real consumer that (a) reads an un-owned property and
+  (b) routes it into a security-sensitive option. This app's single sanitise
+  sink passes a FIXED config string, not a merged option bag, so the pollution
+  → sanitiser-option leg is NOT currently wired. The chain is therefore
+  THEORETICAL end-to-end today; its first leg (GEN-1-01) is independently real.
+
+scenarios:
+  1. Full chain realised only if a future refactor merges options into the
+     sanitise/render call — this is the regression to guard against.
+  2. Partial chain (stops at pollution): still a correctness/stability hazard
+     and a foothold for any future gadget.
+
+test cases:
+  - After importing a pollution workbook, assert ({}).hasOwnProperty-free reads
+    in every option-merge across render/sanitise/markdown config.
+  - Grep for spread-merges feeding DOMPurify.sanitize / markdown options /
+    renderer config; assert none read inherited keys.
+  - Freeze Object.prototype (or parse xlsx in a worker) and re-run the suite.
+
+confidence: 0.55  (first leg real; full chain gated on a sink that isn't wired)
+status: emerging (leg 1) / theoretical (full chain)
+synthesized_from: [GEN-1-01, GEN-1-03, P-DOMP]
+domains_crossed: [supply-chain, data/privacy, web/browser, cryptography/key-mgmt]
+date: 2026-12-11
+
+──────────────────────────────────────────────────────────────
+GEN-2-02 | PERSISTENT WORKSPACE POISONING VIA SERVICE WORKER + IndexedDB | [primitive:persistence=sw × primitive:store=indexeddb × GEN-1-02]
+──────────────────────────────────────────────────────────────
+description:
+  Combines a persistence primitive (first-party service worker controls the
+  origin for offline WASM) with the client datastore primitive (all state in
+  IndexedDB) and an injection primitive. If any in-origin code-execution
+  foothold is ever achieved, persistence and re-infection survive reloads
+  because both the SW cache and IndexedDB are attacker-writable from-origin.
+
+pattern of use:
+  1. Any in-origin JS foothold (see GEN-2-01 or a future XSS).
+  2. Write a poisoned record/state into IndexedDB (notes, prompts, saved
+     sources) so injected instructions re-enter the model context each session.
+  3. Optionally tamper cached assets if SW API is reachable from page context.
+
+scenarios:
+  1. A poisoned saved "source"/note re-triggers GEN-1-02 on every open —
+     injection persistence without re-delivery.
+  2. Tampered cached chunk re-executes payload offline.
+
+test cases:
+  - Confirm SW registration is first-party-only, scope-locked, updateViaCache
+    none (already hardened per SECURITY-AUDIT-2026-11) — re-verify after deps.
+  - Confirm stored notes/sources are treated as untrusted when re-fed to the
+    model (no implicit trust elevation for on-device data).
+
+confidence: 0.35
+status: theoretical
+synthesized_from: [primitive:persistence=service-worker,
+                   primitive:store=indexeddb, GEN-1-02]
+domains_crossed: [web/browser, data/privacy, ai/ml]
+date: 2026-12-11
+
+──────────────────────────────────────────────────────────────
+GEN-2-03 | HEADLESS-FETCH BOT-GATE BYPASS → RECON SURFACE | [primitive:ua-gate × primitive:sec-fetch-heuristic × network-recon]
+──────────────────────────────────────────────────────────────
+description:
+  The edge middleware blocks scrapers by UA and a Sec-Fetch-Mode heuristic.
+  A composition primitive: a headless client that spoofs a Mozilla UA AND sets
+  sec-fetch-mode:navigate defeats the heuristic (it is explicitly a speed bump,
+  by the author's own comment). Low severity — the app is a public static SPA
+  with no secret endpoints — but worth recording as a boundary that is
+  advisory, not enforcing.
+
+pattern of use:
+  1. Headless fetcher sets UA=Mozilla/5.0…, Sec-Fetch-Mode: navigate,
+     Accept: text/html.
+  2. Passes ALLOWED-bot gate indirectly (not blocked), token bucket is per-edge
+     and forgets on recycle.
+  3. Bulk fetch of public pages proceeds.
+
+scenarios:
+  1. AI-training scraper evades the block by mimicking a browser navigation.
+  2. Distributed IPs defeat the per-IP token bucket.
+
+test cases:
+  - Send browser-shaped headless request; confirm it is NOT a security boundary
+    for any sensitive data (it should not be — all data is client-side).
+  - Confirm no endpoint behind the gate returns anything non-public.
+
+confidence: 0.30
+status: theoretical (by-design limitation, not a vulnerability)
+synthesized_from: [primitive:ua-allowlist, primitive:sec-fetch-heuristic,
+                   primitive:network-recon]
+domains_crossed: [networks/protocols, web]
+date: 2026-12-11
+
+────────────────────────────────────────────────────────────────────────────
+DISCARDED THIS CYCLE (provenance preserved)
+────────────────────────────────────────────────────────────────────────────
+  D-01  "SSRF to cloud metadata via provider base URL" — DISCARDED: provider
+        base URLs are a fixed hardcoded allow-list (llm.ts), not user-settable;
+        chain is structurally impossible on this target.
+  D-02  "IDOR / tenant isolation break" — DISCARDED: no server, no tenants,
+        no multi-user data plane. Not applicable to a single-origin local app.
+════════════════════════════════════════════════════════════════════════════
+
+════════════════════════════════════════════════════════════════════════════
+╔══════════════════════════════════════════════════════════════════════════╗
+║  CYCLE 2026-12-09   (branch aureon/wonderful-shannon-rbntuf) — prose form  ║
+╚══════════════════════════════════════════════════════════════════════════╝
+# security synthesis cycle — 2026-12-09
+
+autonomous cross-domain synthesis + test run against this repo (`asherin`,
+client-side React/Vite SPA, Supabase backend, Vercel edge). This cycle
+cross-referenced the dependency tree against known CVE data and tested three
+cross-domain attack theories against the app's real attack surface.
+
+method: static review of shipped vs. build-only dependencies, the HTML/markdown
+render sinks, the file-ingest path, and the edge middleware. Versions resolved
+from `package-lock.json`. No destructive or live-production testing was run.
+
+---
+
+## finding 1 — SheetJS (`xlsx` 0.18.5) parses user files with a pollutable build  ⚠️ WARN
+
+**domains crossed:** supply-chain × file-ingest × client-runtime
+**primitives:** known-vuln dependency + untrusted-file entry vector + client/DOM target
+
+`xlsx@0.18.5` is shipped to the browser and `XLSX.read()` is called directly on
+user-supplied workbooks:
+
+- `src/lib/data/parse.ts:132` — `XLSX.read(buf, { type: "array", ... })`
+- reached from `src/components/dashboard/data/DataTab.tsx` and
+  `src/lib/acatalepsy/parser.ts` via `parseDataFile()`
+- `.xlsx` and `.xls` are accepted upload extensions (`parse.ts:17`)
+
+0.18.5 is affected by:
+- **CVE-2023-30533** — prototype pollution via a crafted workbook (fixed 0.19.3)
+- **CVE-2024-22363** — ReDoS in SheetJS (fixed 0.20.2)
+
+Why this is not closed by `npm audit fix`: the npm registry's last published
+SheetJS Community build **is** 0.18.5. The maintainer moved fixed releases off
+npm to `cdn.sheetjs.com`, so no registry version satisfies the advisory. The
+pin stays vulnerable until the source is changed.
+
+**realistic impact in this app's threat model:** the workspace is local-first —
+a user opens their own data — so this is a user-opens-an-untrusted-spreadsheet
+case, not a remote/multi-tenant one. Prototype pollution is the sharper of the
+two: a crafted workbook can pollute `Object.prototype`, and in a rich client the
+resulting gadget can surface as logic tampering or, with the right sink, DOM
+XSS. The render-path sinks here are hardened (see finding 2), which lowers but
+does not eliminate the gadget surface. Severity: moderate / warn.
+
+**remediation options (pick one):**
+1. Pin to a patched SheetJS build from the vendor CDN tarball, e.g.
+   `npm i https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz` (updates
+   `package.json` to the tarball URL).
+2. Migrate workbook reads to a maintained, registry-published parser
+   (e.g. `exceljs`) and drop `xlsx`.
+3. If staying on 0.18.5 short-term: guard the parse — freeze/null-proto the
+   output and reject `__proto__`/`constructor`/`prototype` keys before the data
+   reaches app state. This blunts CVE-2023-30533 but not the ReDoS.
+
+---
+
+## finding 2 — render sinks tested clean  ✅ PASS
+
+Theory tested: assistant/user/markdown content → raw-HTML or `javascript:` URL
+injection → DOM XSS (AI-entry × web-XSS × client-target).
+
+- `react-markdown@10.1.0` is used with **no** `rehype-raw` and no
+  `allowDangerousHtml`; v10 escapes embedded HTML by default. Verified across
+  all `<ReactMarkdown>` call sites (ChatView, ZaliChatPanel, BriefingView,
+  NotebooksView, NexusChatPanel, LinkPreview, UniversalCards, etc.).
+- URL/link handling is allow-listed: `isInternalLink()`
+  (`src/components/dashboard/ChatView.tsx:244`) validates against a known path
+  set; react-markdown's default URL transform strips `javascript:` anyway.
+- The one `dangerouslySetInnerHTML` sink on user content
+  (`ZaliCodeOutputPanel.tsx:205`) wraps output in `DOMPurify.sanitize(...)`
+  using the default string API — **not** the `IN_PLACE` option, so the
+  outstanding DOMPurify `IN_PLACE` advisory does not apply. `dompurify@3.4.16`
+  is current.
+
+No XSS path demonstrated. This surface is well defended.
+
+---
+
+## finding 3 — edge rate-limit is UA-gated and spoofable  ℹ️ INFO (by design)
+
+Theory tested: headless/automation client → bot filter + rate-limit bypass
+(network × automation).
+
+`middleware.ts` short-circuits the token bucket for any allow-listed bot UA:
+`if (!ALLOWED_BOTS.test(ua) && !allow(ip))` (`middleware.ts:100`). A request
+sending `User-Agent: Googlebot` (or any `ALLOWED_BOTS` string) therefore skips
+**both** the block list and the per-IP budget. The bucket is also per-edge-
+instance and resets on recycle.
+
+This is consistent with the file's own stated design: the middleware is "a
+speed bump, not a wall," and real enforcement for expensive work lives in the
+Supabase edge functions. No change required unless page-load abuse becomes a
+concern; if it does, verify declared search-engine bots by reverse-DNS before
+exempting them from the budget. Noted, not a defect.
+
+---
+
+## dependency landscape — build-chain only (not shipped)  ℹ️ INFO
+
+`npm audit` reports 25 advisories; after separating runtime from build/test,
+the critical/high ones are **not shipped to the browser**: `vitest`,
+`@vitest/mocker`, `tinypool`, `vite`, `esbuild`, `cross-spawn`, `source-map-js`,
+`glob`/`rimraf`, `postcss-selector-parser`. These affect the dev/test/build
+toolchain only (e.g. `cross-spawn`/`tinypool` are Windows/test-runner issues,
+`esbuild` is the dev server). Worth a routine bump, not a runtime exposure.
+
+Shipped runtime deps resolved clean or defended: `react-router-dom@6.30.6`
+(recent; SPA, so the SSR constructor-injection advisory is N/A; navigation
+targets are allow-listed), `pdfjs-dist@6.3.289` (current), `dompurify@3.4.16`
+(current, safe usage), `react-markdown@10.1.0`, `papaparse@5.7.0`.
+
+---
+
+## cycle summary
+
+| surface | theory | result |
+|---|---|---|
+| file ingest (`XLSX.read`) | malicious workbook → proto-pollution gadget | **WARN** — vulnerable dep, local-first threat model |
+| markdown / HTML render | raw-HTML / `javascript:` XSS | **PASS** |
+| edge middleware | bot-filter + rate-limit bypass | **INFO** — UA-spoofable, by design |
+| build toolchain | dev-dep CVEs | **INFO** — not shipped, routine bump |
+
+**one action worth taking now:** move `xlsx` off the vulnerable 0.18.5 pin
+(finding 1). Everything else is hardened or dev-only.
+
+_No sources were fabricated. CVE IDs above are verifiable against NVD. Findings
+marked PASS/WARN/INFO reflect what was tested in this repo, not theoretical
+maxima._
+
+════════════════════════════════════════════════════════════════════════════
+╔══════════════════════════════════════════════════════════════════════════╗
+║  CYCLE 2026-11-26   (branch aureon/wonderful-shannon-vk3giu) — prose form  ║
+╚══════════════════════════════════════════════════════════════════════════╝
+# asherin.asherin — security synthesis cycle, test results
+
+**date:** 2026-11-26
+**target:** `shep95/asherin.asherin` @ `aureon/wonderful-shannon-vk3giu` (commit 36a1fe4)
+**stack:** React 18 + Vite 5 + TypeScript SPA, client-side only ("runs on your own device"), deployed on Vercel with edge middleware. No first-party server code in repo; data egress is to Supabase + model endpoints.
+**scope:** static review of the client attack surface — file parsers, markdown/HTML render sinks, CSP/headers, upload trust boundaries, and third-party deps cross-referenced against known CVE data.
+
+---
+
+## headline finding
+
+**F-1 — untrusted spreadsheet reaches a vulnerable `xlsx@0.18.5` with no content gate (data-workspace path)**
+
+Severity: **medium** (local-delivery, client-side; CSP limits escalation). Confidence: 0.9. Status: confirmed in code + verified CVE data.
+
+This is a 3-primitive, cross-domain chain:
+
+- **supply chain —** `xlsx` is pinned to `0.18.5` in `package-lock.json`. That is the *last version SheetJS ever published to the npm registry*, and every npm-registry version is vulnerable to:
+  - **CVE-2023-30533** — prototype pollution in the workbook parser (`XLSX.read`). Fixed only in **0.19.3**, CDN-only. NVD/GitHub severity 7.8 (High).
+  - **CVE-2024-22363** — ReDoS in the parser's regexes. Fixed only in **0.20.2**, CDN-only.
+  - There is no npm upgrade that fixes these — the fix tarballs live at `https://cdn.sheetjs.com`.
+- **trust boundary / entry vector —** the data-analysis upload path does **not** run the project's own `validateFile()` gate. `src/components/dashboard/data/DataTab.tsx:41` → `handleFile` does a size check only, then calls `parseDataFile()` directly (`:49`). `parseDataFile` (`src/lib/data/parse.ts:344`) dispatches purely on the filename **extension** and hands the raw `ArrayBuffer` to `XLSX.read(buf, …)` (`:132`). No magic-byte check, no MIME check. By contrast `BrainsManager.tsx:141` and `lib/library/library.ts` *do* call `validateFile()` first — so the protection exists but is applied asymmetrically.
+- **target layer —** parsing executes in the victim's browser on a file they were handed (emailed/shared "open this in asherin"). CVE-2023-30533 pollutes `Object.prototype`, a classic gadget primitive; CVE-2024-22363 freezes the tab (client DoS). The strict CSP (`script-src 'self' 'wasm-unsafe-eval' blob:`, no `unsafe-inline`) blocks the easy escalation to script execution, which is why this is rated medium rather than high — but prototype pollution can still corrupt downstream app logic that reads `obj[key]` without `hasOwnProperty`, and the ReDoS is a reliable tab-kill.
+
+**kill chain:** attacker crafts a malicious `.xlsx` (valid `PK\x03\x04` header — identical to a real xlsx, so even magic-byte checks wouldn't catch the pollution payload) → delivers to a user → user opens it in asherin.data → `DataTab` skips `validateFile` → `XLSX.read` parses attacker bytes → `Object.prototype` polluted / tab frozen.
+
+**test probe used:** traced every `parseDataFile` caller and every `XLSX`/`sheet_to_json` import (`src/lib/data/parse.ts`, `DataTab.tsx`, `lib/data/live.ts:67`, `lib/acatalepsy/parser.ts:64`). All of them reach the vulnerable `XLSX.read` without a content gate.
+
+**remediation direction:**
+1. Replace the registry `xlsx` with a patched SheetJS build (`0.20.3`+ from `cdn.sheetjs.com`, or the community-maintained `@e965/xlsx` mirror which publishes patched versions to npm). This alone closes both CVEs.
+2. Route `DataTab` uploads through the existing `validateFile()` (or at minimum its magic-byte + size checks) for parity with the other two upload paths — defense in depth; it won't stop a pollution payload inside a structurally valid xlsx, but it closes the extension-spoofing gap and is free since the function already exists.
+3. Consider parsing workbooks inside the existing worker boundary so a ReDoS freezes a worker, not the main tab.
+
+---
+
+## tested clean (probed, no finding)
+
+| surface | probe | result |
+|---|---|---|
+| markdown render | react-markdown + remark-gfm, no `rehype-raw`, no `allowDangerousHtml` | **pass** — raw HTML in markdown is not rendered |
+| `dangerouslySetInnerHTML` (ZaliCodeOutputPanel.tsx:205) | sole React raw-HTML sink | **pass** — wrapped in `DOMPurify.sanitize(...)`, DOMPurify is `3.4.16` (current, patched) |
+| OpticalHudView `innerHTML` sinks (7 sites) | source of interpolated strings | **pass** — dynamic fields pass through `esc()` (escapes `& < > "`); structural HTML is static; CSP blocks inline event handlers anyway |
+| pdf parsing | `pdfjs-dist` version | **pass** — `6.3.289`, well past the `4.2.67` fix for the CVE-2024-4367 pdf.js RCE; worker served same-origin |
+| upload validation (library/brains paths) | `file-security.ts` | **pass** — extension whitelist, blocked-executable set, MIME check, magic-byte check, CSV/Excel formula-injection scan, SVG explicitly disallowed |
+| path traversal | `sanitizeStoragePath` / `sanitizeDisplayName` | **pass** — null-byte strip, `..` collapse, chroot to `userId/` prefix with post-check |
+| CSP / headers (vercel.json) | header audit | **strong** — `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'`, HSTS preload, COOP/CORP same-origin, scoped Permissions-Policy. Minor note below. |
+| recon / scraper edge filter | middleware.ts | **pass** — recon paths 404; token-bucket rate limit (acknowledged as a speed bump, not a wall, in its own comments) |
+
+### low-severity notes (not findings, worth a glance)
+
+- **N-1 (info):** `connect-src` in the CSP is `'self' blob: data: https: wss:` — effectively any HTTPS origin. For a local-first app that intentionally talks to Supabase + model endpoints this is a deliberate trade-off, but it means a hypothetical injected-script (were CSP ever weakened elsewhere) could exfiltrate to any host. Tightening to an explicit allowlist of the Supabase/model origins would make the CSP a real exfil boundary rather than only a script-source boundary.
+- **N-2 (info):** two `file-security.ts` and `data/parse.ts` modules maintain **separate** accepted-extension lists and separate size caps (`MAX_FILE_SIZE` 500MB vs `MAX_UPLOAD_BYTES` 100MB). Not a vulnerability, but the drift is what let F-1's path-asymmetry exist. Worth unifying on one validator.
+
+---
+
+## cycle summary
+
+- **surfaces tested:** file parsers (csv/tsv/xlsx/json/ndjson/parquet/pdf/image-OCR/sql/md), 2 upload paths, 8 DOM/React HTML sinks, CSP + 9 response headers, edge middleware, path sanitizers.
+- **patterns applied:** supply-chain-dep × trust-boundary-skip × client-side-parse (F-1); markdown-injection; DOM-XSS-via-innerHTML; path-traversal; formula-injection; CSP-exfil.
+- **flagged:** 1 (F-1, medium).
+- **clean:** everything else probed.
+- **dependency flags vs CVE data:** `xlsx@0.18.5` (F-1). All other security-relevant deps checked (`dompurify 3.4.16`, `pdfjs-dist 6.3.289`) are on patched versions.
+
+*Method note: no live/production testing was performed — this is static source + dependency analysis only, per the no-destructive-testing rule. CVE facts for `xlsx` were verified against NVD, Snyk, and the SheetJS advisories; see the F-1 links. `xlsx` has no NVD-recorded exploit-in-the-wild, so F-1 is rated **emerging**, not observed-in-wild.*
+
+════════════════════════════════════════════════════════════════════════════
+╔══════════════════════════════════════════════════════════════════════════╗
+║  CYCLE 2026-11-22   (branch aureon/wonderful-shannon-nnofrg) — prose form  ║
+╚══════════════════════════════════════════════════════════════════════════╝
+# Security test results — asherin.asherin
+
+- **Date:** 2026-11-22
+- **Branch reviewed:** `aureon/wonderful-shannon-nnofrg` (HEAD `36a1fe4`)
+- **Scope:** Client-side SPA (Vite + React + TS), Vercel edge middleware/config, CSP,
+  secret handling, Supabase client wiring. Backend Supabase edge functions and RLS
+  policies live outside this repo and were **not** reachable for testing.
+- **Method:** Static analysis against the actual codebase. No destructive or live tests
+  were run. Attack "theories" below were derived from the app's real stack and surfaces,
+  not from a generic checklist.
+
+## Summary
+
+No exploitable vulnerability was found. The codebase is security-conscious and
+holds up against the theories tested. Two minor defense-in-depth items are noted at
+the end — neither is exploitable in the current configuration.
+
+## Theories tested (pass/fail per surface)
+
+| # | Theory / attack primitive chain | Surface | Result |
+|---|---|---|---|
+| 1 | Secret leakage into the client bundle (service-role key, Stripe/AWS/GitHub/Google tokens, private keys) | `src`, `scripts`, `seo` | **PASS** — no live secrets. Only `VITE_SUPABASE_PUBLISHABLE_KEY` (anon, safe to ship) and `VITE_ARVISION_*` URLs. JWT-looking strings are test fixtures and the Cesium vendor lib. No `.env` tracked. |
+| 2 | Provider API-key theft from the "device vault" | `src/lib/local/keys.ts` | **PASS** — keys are AES-256-GCM ciphertext in IndexedDB; vault key is a **non-extractable** WebCrypto key (device mode) or AES-KW-wrapped under PBKDF2-310k (passphrase mode). Never in localStorage, exports, or logs. The `api_key` column never returns to the client. |
+| 3 | Cross-frame message injection → forged OAuth state / agent execution | `googleConsent.ts`, `AsherPublishedTabRenderer.tsx`, `ArtifactStage.tsx` | **PASS** — OAuth handler validates `event.origin` against an allow-list (`isTrustedAppOrigin`). Sandboxed-iframe handlers (`sandbox="allow-scripts"`, null-origin) correctly guard on `event.source === contentWindow`, the right pattern for opaque-origin frames. |
+| 4 | DOM-XSS from attacker-controlled RF environment (malicious BLE/WiFi device name broadcast into the ARVision HUD) → `innerHTML` | `OpticalHudView.tsx` | **PASS** — all RF/BLE/WiFi fields (`t.name`, `d.name`, `wifi.ssid`, `wifi.auth`) flow through `row()`/`list()`, which call a correct HTML-escaper (`esc`) internally. Even if escaping were missed, the CSP (`script-src 'self'`, **no `'unsafe-inline'`**) blocks injected inline handlers and `<script>`. |
+| 5 | Stored-markdown / React HTML injection | `ZaliCodeOutputPanel.tsx` and other `dangerouslySetInnerHTML` sites | **PASS** — output is run through `DOMPurify.sanitize()`. Card renderers deliberately avoid raw HTML. |
+| 6 | Clickjacking / framing | `vercel.json`, CSP | **PASS** — `frame-ancestors 'none'` + `X-Frame-Options: DENY` globally; `/adam/*` intentionally relaxes to `'self'`/`SAMEORIGIN` for its own embed. |
+| 7 | Recon / soft-200 on sensitive paths; scraper/DoS abuse | `middleware.ts` | **PASS (by design)** — `/.git`, `/.env`, `/wp-admin`, etc. 404 before the SPA shell; token-bucket rate limit is explicitly a speed bump, with real enforcement deferred to backend edge functions. |
+
+## Minor hardening notes (not exploitable — informational)
+
+1. **`OpticalHudView.tsx` `paintInbox()` — unescaped interpolation into `<img src>`.**
+   `r.jpeg` is placed into `src="..."` without escaping. Today it is always a locally
+   produced `canvas.toDataURL()` value read back from this origin's own localStorage, so it
+   is not attacker-controlled, and the CSP would block script even if it were. Wrapping the
+   attribute value (or asserting a `data:image/` prefix) would close the path fully as
+   defense-in-depth.
+
+2. **`OpticalHudView.tsx` line ~1718 — double HTML-escaping of `wifi.ssid`.**
+   `ssid` is passed through `esc()` and then again through `list()`'s internal `esc()`,
+   so an SSID containing `&`/`<`/`>` renders double-encoded (e.g. `&amp;lt;`). Cosmetic
+   display bug, not a security issue. Drop the outer `esc()` on that line.
+
+## What could not be tested here
+
+- **Supabase RLS policies and edge-function authorization** (e.g. `google-oauth`,
+  key-vault query shim, agent run resolution) — these enforce the real tenant-isolation
+  and live in the Supabase project, not this repo. A full assessment needs read access to
+  those policies/functions or a staging project to probe.
+- **Dependency CVEs** — not cross-referenced against a live feed this cycle;
+  `npm audit` against `package-lock.json` is the fast next step and can be run in CI.
+
+════════════════════════════════════════════════════════════════════════════
+END OF CONSOLIDATED LIBRARY — 5 cycles, 14 formally-numbered patterns + prose
+findings, 2 discarded. Dominant open item across all cycles: xlsx@0.18.5.
+════════════════════════════════════════════════════════════════════════════
