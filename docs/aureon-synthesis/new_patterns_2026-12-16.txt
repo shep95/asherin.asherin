@@ -1,0 +1,219 @@
+════════════════════════════════════════════════════════════════════════════
+AUREON — NEW PATTERNS — 2026-12-16 — gen-1 (bootstrap)
+synthesized against: shep95/asherin.asherin
+rule reminder: >=3 distinct primitives, coherent kill chain, cross-domain
+preferred, traceable parents. All patterns below are DEFENSIVE threat models
+of the operator's OWN software, written to drive the test plan in
+test_results_2026-12-16.txt.
+════════════════════════════════════════════════════════════════════════════
+
+──────────────────────────────────────────────────────────────
+GEN-1-01 | POISONED-WORKBOOK PROTO-POLLUTION PIVOT | [supply-chain:npm-dep] × [entry:file-upload(xlsx)] × [access:proto-pollution] × [target:webcrypto-vault]
+──────────────────────────────────────────────────────────────
+description:
+  asherin pins xlsx@0.18.5, the last public-registry SheetJS, which carries
+  Prototype Pollution (CVE-2023-30533). The app's file-upload allowlist admits
+  .xlsx and parses it in-browser on the app origin. A crafted workbook whose
+  internal keys reach a vulnerable merge can write to Object.prototype in the
+  SAME realm that holds the key-vault code. Because the vault's defense is
+  client-side integrity, polluting shared prototype state is a foothold toward
+  corrupting that integrity rather than merely a nuisance.
+
+pattern of use:
+  1. Attacker crafts an .xlsx whose defined-name / sheet structure triggers the
+     SheetJS prototype-pollution sink.
+  2. Victim is socially induced to open/import the file (it passes magic-byte +
+     MIME checks — it IS a real workbook).
+  3. Parse runs on the app origin; a gadget property lands on Object.prototype.
+  4. Later code that reads an un-guarded property (option bags, config merges,
+     `for..in`) inherits attacker state → logic subversion, and in the worst
+     case a pollution-to-behaviour gadget influencing a security decision.
+
+scenarios:
+  1. Research analyst imports a "dataset" .xlsx sent by a source; the workbook
+     silently pollutes prototype state before they ever connect a model key.
+  2. A shared-device kiosk running asherin: one user's poisoned import persists
+     polluted prototype state for the session that the next user inherits.
+
+test cases:
+  - Import a workbook containing a "__proto__"/"constructor"/"prototype" keyed
+    defined-name or cell range; after parse assert `({}).polluted` is undefined.
+  - Fuzz SheetJS read() with oversized/degenerate sheet XML for ReDoS
+    (CVE-2024-22363): measure parse wall-time vs input size.
+  - Confirm whether parsing runs on the main realm or in a Worker.
+
+confidence: 0.80
+status: emerging (dependency CVE CONFIRMED in lockfile; app-specific gadget
+  path theoretical pending the import-flow probe)
+synthesized_from: [npm:xlsx@0.18.5, CVE-2023-30533, CVE-2024-22363,
+  src/lib/file-security.ts allowlist, src/lib/local/keys.ts vault]
+domains_crossed: [supply-chain, web, data/privacy, cryptography]
+date: 2026-12-16
+
+──────────────────────────────────────────────────────────────
+GEN-1-02 | FRAME-CSP LAPSE EXFIL | [web:csp-injection-gap] × [entry:iframe-srcdoc] × [exfil:unconstrained-network] × [access:info-disc]
+──────────────────────────────────────────────────────────────
+description:
+  Two runtimes promise "network denied inside the frame" but enforce it
+  conditionally. browserSandbox.buildSrcDoc injects the deny-CSP meta ONLY when
+  the artifact HTML already contains a <head>; HTML without <head> renders with
+  no injected CSP. zahten/parse.ensureCsp returns the page unchanged if it
+  ALREADY carries any CSP meta — so a model/operator-authored page can ship its
+  own permissive CSP and defeat the guarantee. The frames are sandboxed without
+  allow-same-origin (so the vault stays unreachable — this is why severity is
+  bounded), but any data surfaced INTO the frame (agent run output, log) could
+  then be posted to an arbitrary https endpoint.
+
+pattern of use:
+  1. A malicious or compromised model authors an agent page / artifact whose
+     HTML omits <head> (buildSrcDoc path) or includes a loose CSP (ensureCsp
+     path).
+  2. Page is published/executed in the sandbox frame.
+  3. The deny-CSP never applies; page-level fetch()/img/beacon is permitted.
+  4. Sensitive run inputs/outputs flowing into the frame are exfiltrated
+     out-of-band.
+
+scenarios:
+  1. Operator runs an agent built from a prompt-injected spec; its tab page
+     quietly beacons each run's output to an attacker host.
+  2. A shared artifact whose HTML lacks <head> executes with network open and
+     leaks whatever the user pastes into it.
+
+test cases:
+  - Publish an agent page with a preset `<meta http-equiv=content-security-policy
+    content="default-src *">`; verify ensureCsp does NOT override it.
+  - Supply an execute-capability artifact HTML with no <head>; confirm no
+    deny-CSP meta is injected and that an outbound fetch is permitted.
+  - Fix-verify: force-inject/intersect the restrictive CSP in both paths.
+
+confidence: 0.72
+status: theoretical (code paths CONFIRMED; live exfil bounded by sandbox origin)
+synthesized_from: [src/lib/artifact/runtimes/browserSandbox.ts buildSrcDoc,
+  src/lib/zahten/parse.ts ensureCsp, vercel.json connect-src https:]
+domains_crossed: [web, ai, data/privacy]
+date: 2026-12-16
+
+──────────────────────────────────────────────────────────────
+GEN-1-03 | INDIRECT-INJECTION → VAULT-READ (the whole-model break) | [ai:indirect-prompt-injection] × [web:hypothetical-xss] × [persistence:indexeddb] × [exfil:connect-src-https:*]
+──────────────────────────────────────────────────────────────
+description:
+  The theoretical crown-jewel chain, documented to keep the no-XSS assumption
+  under permanent test. The vault API (getProviderKey) is callable by any script
+  on the origin; the CSP connect-src allows all https:, so exfil is one fetch
+  away IF script injection ever lands. The most modern injection vector is not a
+  classic reflected XSS but model output / tool text (indirect prompt injection)
+  that coaxes the app into a DOM sink. This cycle found NO such sink (markdown is
+  escaped, no rehype-raw), so the chain is currently BROKEN at step 2 — which is
+  exactly the state to assert on every future cycle.
+
+pattern of use:
+  1. Attacker plants injection in content the model will read (a fetched page,
+     a RAG doc, a file).
+  2. Model emits markup/markdown engineered to reach an HTML sink.
+  3. IF any sink renders it as live HTML -> script runs on the app origin.
+  4. Script calls getProviderKey()/reads IndexedDB rows -> fetch() to https
+     attacker host (allowed by connect-src).
+
+scenarios:
+  1. "Summarize this URL" where the page body carries an injection crafted for
+     whatever renderer the summary uses.
+  2. A poisoned knowledge-vault document rendered back into a chat card.
+
+test cases:
+  - Audit EVERY ReactMarkdown mount for rehype-raw / skipHtml=false / custom
+    components that spread raw HTML (regression gate).
+  - Attempt javascript:/data: URIs and raw <img onerror> through model output in
+    chat, briefing, notebooks, link-preview, zali, nexus render paths.
+  - Confirm connect-src cannot be tightened to a provider allowlist to add a
+    second line of defense.
+
+confidence: 0.35 (currently broken — defense holds; retained as a standing gate)
+status: theoretical
+synthesized_from: [GEN-1-02, src/components/dashboard/ChatView.tsx markdown,
+  src/lib/local/keys.ts getProviderKey, vercel.json CSP]
+domains_crossed: [ai, web, cryptography, data/privacy]
+date: 2026-12-16
+
+──────────────────────────────────────────────────────────────
+GEN-1-04 | RF-NAME DOM-INJECTION (hardware→web) | [hardware:rf/ble-advertised-name] × [entry:sensor-ingest] × [web:innerHTML-sink] × [target:browser-origin]
+──────────────────────────────────────────────────────────────
+description:
+  The AR-vision HUD renders nearby WiFi SSIDs / BLE track names into innerHTML.
+  An attacker controls those strings by naming a device
+  `<img src=x onerror=...>`. This is a clean cross-domain primitive (a physical
+  RF emitter reaching a web DOM sink). Probed this cycle: all such strings pass
+  through esc() (& < > ") into TEXT nodes, so the chain does NOT fire here. Kept
+  as a pattern because the sink class is live and esc() omits the single-quote —
+  any future template that places an RF-derived value inside a single-quoted
+  attribute would reopen it.
+
+pattern of use:
+  1. Attacker broadcasts a BLE/WiFi device whose advertised name is an HTML/JS
+     payload.
+  2. Victim's asherin AR HUD ingests the name from the sensor bridge.
+  3. Name is concatenated into an innerHTML template.
+  4. If unescaped (or escaped incompletely for the surrounding quote context),
+     markup executes on the app origin.
+
+scenarios:
+  1. Crowded venue: a rogue beacon named with a payload targets anyone whose AR
+     HUD lists nearby RF.
+  2. A paired peripheral reports a crafted name that renders in the fusion panel.
+
+test cases:
+  - Advertise an SSID/BLE name containing <img onerror>, ">, and ' and confirm
+    HUD renders inert text (regression already passes via esc()).
+  - Audit for any single-quoted-attribute interpolation of esc() output, since
+    esc() does not escape "'".
+  - Consider replacing innerHTML concatenation with textContent/createElement.
+
+confidence: 0.25 (defended today; standing regression gate)
+status: theoretical
+synthesized_from: [src/components/dashboard/arvision/OpticalHudView.tsx
+  paintSheet/row/list/esc, capacitor bluetooth-le + geolocation sensor ingest]
+domains_crossed: [hardware, firmware/embedded, networks, web]
+date: 2026-12-16
+
+──────────────────────────────────────────────────────────────
+GEN-1-05 | OAUTH-RELAY ORIGIN-TRUST WIDENING | [web:postMessage-relay] × [crypto:oauth-code] × [access:account-takeover] × [entry:popup]
+──────────────────────────────────────────────────────────────
+description:
+  The Google consent relay accepts a postMessage carrying an auth code or a
+  "connected" result, gated by `event.origin === location.origin ||
+  isTrustedAppOrigin(event.origin)`. The whole security of the relay collapses
+  to the correctness of isTrustedAppOrigin's allow-list. If that predicate is
+  ever loosened (wildcard subdomain, suffix match, http scheme) a malicious
+  origin could relay a stolen code or spoof a connected state. Validated this
+  cycle: the handler DOES check origin (not "same-origin or nothing"), which is
+  the correct shape — the residual risk is entirely in the allow-list contents.
+
+pattern of use:
+  1. Attacker gets a window referencing the app as opener (or a framed context).
+  2. Attacker posts {type:"asherin:google-consent-code", code, state} from an
+     origin that the allow-list wrongly trusts.
+  3. App exchanges the attacker-supplied code -> links attacker's Google
+     identity, or a spoofed "connected" misleads the user.
+
+scenarios:
+  1. A look-alike preview origin added to the allow-list "for testing" ships to
+     prod and becomes a relay source.
+  2. Overly broad suffix match (endsWith("asherin.com")) trusts
+     evil-asherin.com.
+
+test cases:
+  - Enumerate every origin isTrustedAppOrigin() returns true for; assert exact,
+    scheme-pinned, no suffix/substring matching.
+  - Post a consent message from an untrusted origin; confirm it is dropped.
+  - Confirm state/nonce binding on the exchanged code.
+
+confidence: 0.30 (handler correct today; risk is allow-list drift)
+status: theoretical
+synthesized_from: [src/lib/googleConsent.ts onMessage, isTrustedAppOrigin,
+  exchangeRelayedCode]
+domains_crossed: [web, cloud, cryptography, social-engineering]
+date: 2026-12-16
+
+════════════════════════════════════════════════════════════════════════════
+END — 5 patterns (GEN-1-01..05). Next cycle branches gen-2 from GEN-1-01×02
+(poisoned-import that lands in a network-open frame) and GEN-1-03×05.
+════════════════════════════════════════════════════════════════════════════

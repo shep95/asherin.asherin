@@ -1,0 +1,135 @@
+════════════════════════════════════════════════════════════════════════════
+AUREON — TEST RESULTS — 2026-12-16
+target: shep95/asherin.asherin @ aureon/wonderful-shannon-jojl9q
+method: static source review of the actual codebase + live `npm audit` against
+  the installed lockfile. NO destructive or live-production testing performed
+  (none authorized this run). All probes were read-path / analysis only.
+legend: PASS = defense held · WARN = hardening gap, bounded impact · FAIL = real
+  exposure needing action
+════════════════════════════════════════════════════════════════════════════
+
+SURFACES TESTED
+  - WebCrypto provider-key vault            src/lib/local/keys.ts, src/lib/encryption.ts
+  - Markdown render of model/remote output  ChatView, ZaliChatPanel, Briefing,
+                                            Notebooks, LinkPreview, Nexus, Index
+  - Artifact execution sandbox              src/lib/artifact/runtimes/browserSandbox.ts,
+                                            ArtifactStage.tsx
+  - Published-agent tab frame               AsherPublishedTabRenderer.tsx,
+                                            src/lib/zahten/parse.ts
+  - AR HUD DOM sinks                        OpticalHudView.tsx
+  - Google OAuth popup relay                src/lib/googleConsent.ts
+  - File upload validation                  src/lib/file-security.ts
+  - Dependency surface                      package-lock.json (npm audit)
+  - Origin CSP / headers                    vercel.json, middleware.ts
+
+────────────────────────────────────────────────────────────────────────────
+RESULTS BY PATTERN × SURFACE
+────────────────────────────────────────────────────────────────────────────
+
+[GEN-1-01] poisoned-workbook proto-pollution — surface: file upload / xlsx
+  FAIL (HIGH). xlsx@0.18.5 confirmed in lockfile. `npm audit` reports SheetJS
+  Prototype Pollution + ReDoS (high). file-security.ts allows .xlsx (magic
+  bytes PK, MIME openxml) and the app parses workbooks in-browser on the app
+  origin. The allowlist/magic-byte gate does NOT defend against a well-formed
+  malicious workbook — it IS a valid .xlsx. Severity elevated because the app's
+  entire trust model is client-side realm integrity.
+  remediation direction: replace the npm xlsx with the SheetJS CDN build
+  (0.20.3+, pinned + SRI) or move workbook parsing into a dedicated Web Worker
+  so pollution cannot touch the main realm that holds the vault; add a
+  __proto__/constructor key guard around any post-parse object merge.
+
+[GEN-1-02] frame-CSP lapse exfil — surface: artifact sandbox + agent tab
+  WARN (MEDIUM). CONFIRMED in source:
+    - buildSrcDoc injects the deny-CSP meta only via `html.replace(/<head.../)`;
+      HTML with no <head> gets no injected CSP.
+    - ensureCsp returns the page unchanged when it already carries any CSP meta
+      (author/model can ship a permissive one).
+  Impact bounded: both iframes use sandbox="allow-scripts" WITHOUT
+  allow-same-origin, so the frame is a null origin and cannot read IndexedDB,
+  the vault, or cookies (verified in ArtifactStage/AsherPublishedTabRenderer).
+  So the vault is safe; the violable guarantee is "nothing leaves the frame".
+  remediation direction: inject the restrictive CSP unconditionally — when no
+  <head>, insert one at <html>/document start; when the author supplied a CSP,
+  ADD the deny policy as a second meta (CSP intersects, never widens) instead of
+  deferring to it.
+
+[GEN-1-03] indirect-injection → vault read — surface: all markdown render paths
+  PASS. No rehype-raw anywhere (not even a dependency). react-markdown v10
+  escapes raw HTML by default and applies defaultUrlTransform, which strips
+  javascript:/vbscript:/data: on href/src BEFORE the custom <a> renderer runs.
+  The custom <a> (MarkdownLink) receives an already-sanitized href and routes
+  internal links through a VALID_INTERNAL_PATHS allowlist; external links get
+  target=_blank rel="noopener noreferrer". No DOM HTML sink found in the model-
+  output path. The crown-jewel chain is BROKEN at the injection step. Vault API
+  (getProviderKey) is reachable by origin script, and connect-src https:* would
+  allow exfil, so this remains the standing regression gate (see WARN below).
+
+[GEN-1-04] RF-name DOM injection — surface: AR HUD innerHTML
+  PASS. OpticalHudView builds HUD markup with innerHTML, but every dynamic /
+  sensor / RF-derived value (track name, class, id, SSID, identity, plates)
+  passes through esc() (escapes & < > ") and lands in a TEXT node via row()/
+  list(). A device named `<img onerror=...>` renders as inert text. Note: esc()
+  does NOT escape the single quote ('); harmless today because no value is
+  placed in a single-quoted attribute — flagged as a standing gate for future
+  template edits.
+
+[GEN-1-05] OAuth-relay origin-trust — surface: googleConsent.ts
+  PASS (conditional). onMessage correctly gates on
+  `event.origin === location.origin || isTrustedAppOrigin(event.origin)` — the
+  right shape for a cross-origin redirect relay. Residual risk is entirely the
+  contents of isTrustedAppOrigin's allow-list (not reviewed line-by-line this
+  cycle); recommend asserting exact, scheme-pinned matches with no suffix/
+  substring logic. relayConsentCode also re-checks isTrustedAppOrigin before
+  posting. No flaw in the handler logic itself.
+
+────────────────────────────────────────────────────────────────────────────
+CRYPTO VAULT — DEDICATED REVIEW (src/lib/local/keys.ts, encryption.ts)
+────────────────────────────────────────────────────────────────────────────
+  PASS. AES-256-GCM; a fresh crypto.getRandomValues 12-byte IV per encryption
+  (no nonce reuse); keys generated non-extractable; passphrase lock derives a
+  KEK via PBKDF2-SHA256 @ 310,000 rounds over an NFKC-normalized passphrase,
+  wraps a fresh AES key with AES-KW, stores only the wrapped key + a check
+  blob; unlock verifies the check value before trusting the key; decrypt never
+  silently falls back to plaintext (throws); keys never written to localStorage,
+  exports, or logs. No weaknesses identified.
+
+────────────────────────────────────────────────────────────────────────────
+DEPENDENCY FLAGS (npm audit vs lockfile — production-reachable first)
+────────────────────────────────────────────────────────────────────────────
+  SHIPPED TO THE BROWSER (reachable by untrusted input) — act on these:
+    - xlsx 0.18.5                 HIGH   proto-pollution + ReDoS   -> GEN-1-01 FAIL
+    - dompurify 3.3.1             HIGH   IN_PLACE hook advisory; used in DEFAULT
+                                         mode in ZaliCodeOutputPanel (not IN_PLACE)
+                                         so likely not exploitable here -> bump
+    - react-router-dom 6.30.1     MOD    matchPath/matchRoutes ReDoS -> client
+                                         self-DoS only; bump
+    - react-router (transitive)   HIGH   same family
+  BUILD / TEST CHAIN ONLY (NOT in the static dist shipped to users) — hygiene:
+    - vite / esbuild (dev-server request SSRF-to-dev-server), vitest +
+      @vitest/mocker (path traversal / code-injection in test runner),
+      cross-spawn, tinypool, ws, source-map-js, semver, minimatch, glob, rimraf,
+      postcss-selector-parser, typescript-eslint*, @tailwindcss/typography,
+      monaco-editor (low), @tensorflow-models/pose-detection (moderate).
+      These matter to a developer running `npm run dev`/`test`, not to a visitor
+      of the built site. Update at convenience.
+
+────────────────────────────────────────────────────────────────────────────
+STANDING HARDENING WARNINGS (not tied to one pattern)
+────────────────────────────────────────────────────────────────────────────
+  WARN  CSP connect-src = 'self' blob: data: https: wss:  (vercel.json). This is
+        intentional (users connect arbitrary model providers) but it means the
+        origin CSP provides NO exfiltration containment as a second line behind
+        the no-XSS assumption. script-src is appropriately tight ('self',
+        wasm-unsafe-eval, blob:, cdn.jsdelivr.net) — that is the real primary
+        defense and it is good. Consider a user-configurable provider allowlist
+        for connect-src to add defense-in-depth.
+  NOTE  esc() in OpticalHudView omits the single quote; safe now, fragile later.
+
+SUMMARY
+  surfaces tested: 9   patterns applied: 5
+  PASS 3 (GEN-1-03, -04, -05) + crypto vault
+  WARN 1 (GEN-1-02) + 2 standing
+  FAIL 1 (GEN-1-01 — vulnerable xlsx behind user upload)
+  No live-exploitable key-theft or XSS path found. One dependency fix is the
+  clear priority.
+════════════════════════════════════════════════════════════════════════════

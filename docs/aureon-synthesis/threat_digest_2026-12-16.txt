@@ -1,0 +1,90 @@
+────────────────────────────────────────────────────────────────────────────
+AUREON THREAT DIGEST — 2026-12-16 (cycle 1 / gen-1 bootstrap)
+agent: aureon autonomous cybersecurity synthesis
+target: shep95/asherin.asherin  @ branch aureon/wonderful-shannon-jojl9q
+────────────────────────────────────────────────────────────────────────────
+
+WHAT THIS CYCLE DID
+  First synthesis cycle for this project — no prior pattern library existed, so
+  this run bootstraps gen-1. Primitives were extracted from asherin's actual
+  architecture (a client-side-only research workspace) rather than from a raw
+  feed dump, because the mandate's real deliverable is testing patterns against
+  THIS app. Dependency data was cross-referenced live against the installed
+  lockfile via `npm audit`.
+
+ARCHITECTURE IN ONE LINE (the thing that sets the whole threat model)
+  asherin has no backend. Everything — conversations, files, notes, and the
+  provider API-key vault — lives in the browser (IndexedDB + WebCrypto). There
+  is no server to attack and no server-side trust boundary to cross. That
+  inverts the usual model: the entire security posture rests on ONE assumption —
+  that no attacker-controlled script ever executes on the app's origin. Every
+  high-value pattern below is a path toward breaking that single assumption,
+  because if it breaks, the encrypted key vault and all local data fall with it.
+
+WHAT CHANGED IN THE LANDSCAPE THIS CYCLE (relevant to this stack)
+  - SheetJS/xlsx: the npm-published `xlsx` line (max 0.18.5 on the public
+    registry) remains affected by Prototype Pollution (CVE-2023-30533) and
+    ReDoS (CVE-2024-22363). Fixes ship only via the SheetJS CDN (0.20.3+).
+    asherin pins xlsx@0.18.5 AND accepts user .xlsx uploads → in scope.
+  - DOMPurify advisory (IN_PLACE hook, incomplete-fix class) touches 3.3.1.
+  - react-router / react-router-dom ReDoS in matchPath/matchRoutes.
+  These are confirmed against the lockfile, not theoretical for this repo.
+
+PRIMITIVES INGESTED THIS CYCLE (tagged, from asherin's own surface)
+  access:       xss(dom), xss(stored-via-model), proto-pollution, info-disc,
+                client-dos(redos)
+  entry-vector: file-upload(xlsx/csv/pdf), model-output(indirect-prompt-injection),
+                iframe-postMessage, rf/ble-device-name, oauth-popup-relay,
+                supply-chain(npm dep)
+  persistence:  indexeddb(vault/rows), service-worker, localStorage(byok pref)
+  exfil:        connect-src https:* (unconstrained), img-src https:, sandbox
+                frame network (when CSP guarantee lapses)
+  target-layer: browser-origin, webcrypto key vault, sandboxed iframe, human
+  complexity:   solo-actor, ai-assisted (malicious model / poisoned RAG)
+
+SYNTHESIS OUTPUT
+  5 gen-1 patterns synthesized (see new_patterns_2026-12-16.txt). All are
+  cross-domain by construction (each chains >=3 primitives spanning supply
+  chain / web / ai / hardware-rf / crypto). All labeled theoretical except
+  where the enabling dependency CVE is confirmed-in-lockfile.
+
+TESTED CLEAN (defenses held — see test_results for detail)
+  - WebCrypto key vault: AES-256-GCM, fresh 12-byte IV per op (no nonce reuse),
+    non-extractable keys, passphrase mode PBKDF2-SHA256 310k + AES-KW wrap,
+    no silent plaintext fallback. Cryptographically sound.
+  - Markdown render of model output: no rehype-raw (not even a dependency);
+    react-markdown v10 default urlTransform strips javascript:/data: URIs;
+    custom <a> renderer receives an already-sanitized href. No stored XSS.
+  - AR HUD innerHTML sinks: all dynamic/sensor/RF-derived strings pass through
+    esc() (& < > ") into text nodes. The "malicious BLE/WiFi device name ->
+    HUD XSS" chain (PATTERN GEN-1-04) was probed and does NOT fire here.
+  - Artifact + published-agent iframes: sandbox="allow-scripts" WITHOUT
+    allow-same-origin (null origin, no storage/vault access); message handlers
+    validate event.source; OAuth relay validates event.origin against an
+    allow-list. Isolation boundary holds.
+  - File upload: extension allowlist, MIME + magic-byte gate, SVG blocked,
+    CSV/Excel formula-injection scan, path-traversal sanitizer. Solid.
+
+FLAGGED (needs the operator — ranked)
+  1. [HIGH]   xlsx@0.18.5 prototype-pollution + ReDoS, reachable by user .xlsx
+             upload. In an app whose whole model is client-side integrity, a
+             prototype-pollution gadget is a serious escalation primitive.
+             -> pin SheetJS CDN build 0.20.3+ or parse inside a Worker.
+  2. [MEDIUM] "network-denied" sandbox guarantee is bypassable in TWO runtimes
+             (buildSrcDoc: CSP only injected when <head> present; ensureCsp:
+             defers to any author-supplied CSP). Same-origin is still denied,
+             so the vault is safe, but the documented "nothing leaves the
+             frame" promise is violable for anything surfaced into a frame.
+  3. [MEDIUM/LOW] CSP connect-src allows all https:/wss: — by design (BYO
+             provider) but it means the origin CSP gives ZERO exfil
+             containment as a second line of defense behind "no XSS".
+  4. [LOW]   dompurify 3.3.1 (used in default mode, likely not exploitable here)
+             and react-router-dom ReDoS (client self-DoS). Bump both.
+  Build-chain-only (NOT shipped to users): vite/esbuild dev-server, vitest,
+  @vitest/mocker, cross-spawn, tinypool, semver, minimatch, glob — hygiene,
+  not production exposure for the static build.
+
+NET: no live-exploitable XSS or key-theft path found this cycle. The one issue
+that genuinely matters is the vulnerable xlsx parser sitting directly behind a
+user upload surface. Everything the app wrote itself to defend the vault held.
+────────────────────────────────────────────────────────────────────────────

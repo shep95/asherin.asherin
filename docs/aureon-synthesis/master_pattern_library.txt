@@ -1,0 +1,71 @@
+════════════════════════════════════════════════════════════════════════════
+AUREON — MASTER PATTERN LIBRARY (cumulative; append-only)
+project: shep95/asherin.asherin
+doctrine: the library only GROWS. Patterns are never deleted — superseded ones
+are marked [OBSOLETE: reason] and kept for provenance. Every entry traces to its
+parent primitives. These are defensive threat models of the operator's own app.
+════════════════════════════════════════════════════════════════════════════
+
+PRIMITIVE REGISTRY (asherin-specific, tagged) — established 2026-12-16
+  access:        xss(dom), xss(stored-via-model), proto-pollution, info-disc,
+                 client-dos(redos), account-takeover
+  entry-vector:  file-upload(xlsx/csv/pdf), model-output(indirect-injection),
+                 iframe-postMessage, rf/ble-device-name, oauth-popup-relay,
+                 supply-chain(npm)
+  persistence:   indexeddb(vault/rows), service-worker, localStorage(byok pref)
+  exfil:         connect-src https:* (unconstrained), img-src https:,
+                 sandbox-frame-network (on CSP-guarantee lapse)
+  target-layer:  browser-origin, webcrypto-key-vault, sandboxed-iframe, human
+  complexity:    solo-actor, ai-assisted
+
+STATUS COUNTS
+  gen-1: 5 patterns | obsolete: 0 | last cycle: 2026-12-16
+
+────────────────────────────────────────────────────────────────────────────
+GEN-1  (bootstrap — 2026-12-16)
+────────────────────────────────────────────────────────────────────────────
+GEN-1-01  POISONED-WORKBOOK PROTO-POLLUTION PIVOT
+  parents: supply-chain:npm(xlsx@0.18.5 / CVE-2023-30533 / CVE-2024-22363)
+           × entry:file-upload(xlsx) × access:proto-pollution × target:vault
+  domains: supply-chain, web, data/privacy, cryptography
+  conf 0.80 | status: emerging | finding: FAIL (HIGH) — see test_results 2026-12-16
+
+GEN-1-02  FRAME-CSP LAPSE EXFIL
+  parents: web:csp-injection-gap × entry:iframe-srcdoc
+           × exfil:unconstrained-network × access:info-disc
+  domains: web, ai, data/privacy
+  conf 0.72 | status: theoretical | finding: WARN (MEDIUM, bounded by sandbox)
+
+GEN-1-03  INDIRECT-INJECTION → VAULT-READ  (standing crown-jewel gate)
+  parents: ai:indirect-prompt-injection × web:hypothetical-xss
+           × persistence:indexeddb × exfil:connect-src-https:*
+  domains: ai, web, cryptography, data/privacy
+  conf 0.35 | status: theoretical | finding: PASS (currently broken at injection)
+
+GEN-1-04  RF-NAME DOM-INJECTION (hardware→web)
+  parents: hardware:rf/ble-advertised-name × entry:sensor-ingest
+           × web:innerHTML-sink × target:browser-origin
+  domains: hardware, firmware/embedded, networks, web
+  conf 0.25 | status: theoretical | finding: PASS (esc() defends; gate retained)
+
+GEN-1-05  OAUTH-RELAY ORIGIN-TRUST WIDENING
+  parents: web:postMessage-relay × crypto:oauth-code
+           × access:account-takeover × entry:popup
+  domains: web, cloud, cryptography, social-engineering
+  conf 0.30 | status: theoretical | finding: PASS (handler correct; watch allow-list)
+
+────────────────────────────────────────────────────────────────────────────
+PLANNED BRANCHES (gen-2 candidates for next cycle — not yet synthesized)
+────────────────────────────────────────────────────────────────────────────
+  GEN-2-?? = GEN-1-01 × GEN-1-02 : a poisoned import whose parser side-effects
+             execute in, or feed data to, a network-open sandbox frame.
+  GEN-2-?? = GEN-1-03 × GEN-1-05 : injection-sourced consent spoof → account link.
+  (Synthesized only if they clear the novelty + plausibility threshold and a new
+   enabling primitive appears.)
+
+────────────────────────────────────────────────────────────────────────────
+CYCLE LOG
+  2026-12-16  cycle 1 — bootstrap. 5 gen-1 patterns. 1 FAIL (xlsx), 1 WARN
+              (frame CSP), 2 standing hardening warns. Crypto vault reviewed:
+              clean. No live-exploitable XSS/key-theft path found.
+════════════════════════════════════════════════════════════════════════════
